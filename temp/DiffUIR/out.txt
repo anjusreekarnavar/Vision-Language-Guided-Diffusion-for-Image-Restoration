@@ -1,0 +1,1035 @@
+6000
+6000
+embedding size 6000
+56597
+56597
+embedding size 56597
+11654
+11654
+embedding size 11654
+56597
+56597
+embedding size 56597
+2103
+2103
+embedding size 2103
+56597
+56597
+embedding size 56597
+800
+800
+embedding size 800
+12128
+12128
+embedding size 12128
+1371
+1371
+embedding size 1371
+12128
+12128
+embedding size 12128
+888
+888
+embedding size 888
+12128
+12128
+embedding size 12128
+
+=== Loading checkpoint: /scratch3/ven073/term2/DiffUIR/finetune/diffuir_nafnet/model-30.pt ===
+
+✓ Model weights loaded
+⚠ Optimizer load failed: loaded state dict has a different number of parameter groups
+→ Using a fresh optimizer
+✓ EMA loaded
+
+=== MODEL SUMMARY AFTER LOADING ===
+
+⚠ torchinfo could not run normally: Failed to run torchinfo. See above stack traces for more details. Executed layers up to: []
+Trying simple summary...
+ResidualDiffusion(
+  (model): UnetRes(
+    (unet0): Unet(
+      (init_conv): Conv2d(262, 64, kernel_size=(7, 7), stride=(1, 1), padding=(3, 3))
+      (fusion_block): PostConcatFusionBlock(
+        (fusion): Sequential(
+          (0): Conv2d(262, 64, kernel_size=(7, 7), stride=(1, 1), padding=(3, 3))
+          (1): SiLU()
+          (2): Conv2d(64, 64, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+          (3): SiLU()
+        )
+      )
+      (time_mlp): Sequential(
+        (0): SinusoidalPosEmb()
+        (1): Linear(in_features=64, out_features=256, bias=True)
+        (2): GELU(approximate='none')
+        (3): Linear(in_features=256, out_features=256, bias=True)
+      )
+      (llava_projector): LLAVAEmbeddingProjector(
+        (token_proj): Linear(in_features=4096, out_features=256, bias=True)
+        (final_proj): Sequential(
+          (0): SiLU()
+          (1): Linear(in_features=256, out_features=256, bias=True)
+        )
+      )
+      (downs): ModuleList(
+        (0): ModuleList(
+          (0-1): 2 x ResnetBlock(
+            (mlp): Sequential(
+              (0): SiLU()
+              (1): Linear(in_features=256, out_features=128, bias=True)
+            )
+            (block1): Block(
+              (proj): WeightStandardizedConv2d(64, 64, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 64, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (block2): Block(
+              (proj): WeightStandardizedConv2d(64, 64, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 64, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (res_conv): Identity()
+          )
+          (2): Residual(
+            (fn): PreNorm(
+              (fn): LinearAttention(
+                (to_qkv): Conv2d(64, 384, kernel_size=(1, 1), stride=(1, 1), bias=False)
+                (to_out): Sequential(
+                  (0): Conv2d(128, 64, kernel_size=(1, 1), stride=(1, 1))
+                  (1): LayerNorm()
+                )
+              )
+              (norm): LayerNorm()
+            )
+          )
+          (3): Conv2d(64, 64, kernel_size=(4, 4), stride=(2, 2), padding=(1, 1))
+        )
+        (1): ModuleList(
+          (0-1): 2 x ResnetBlock(
+            (mlp): Sequential(
+              (0): SiLU()
+              (1): Linear(in_features=256, out_features=128, bias=True)
+            )
+            (block1): Block(
+              (proj): WeightStandardizedConv2d(64, 64, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 64, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (block2): Block(
+              (proj): WeightStandardizedConv2d(64, 64, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 64, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (res_conv): Identity()
+          )
+          (2): Residual(
+            (fn): PreNorm(
+              (fn): LinearAttention(
+                (to_qkv): Conv2d(64, 384, kernel_size=(1, 1), stride=(1, 1), bias=False)
+                (to_out): Sequential(
+                  (0): Conv2d(128, 64, kernel_size=(1, 1), stride=(1, 1))
+                  (1): LayerNorm()
+                )
+              )
+              (norm): LayerNorm()
+            )
+          )
+          (3): Conv2d(64, 128, kernel_size=(4, 4), stride=(2, 2), padding=(1, 1))
+        )
+        (2): ModuleList(
+          (0-1): 2 x ResnetBlock(
+            (mlp): Sequential(
+              (0): SiLU()
+              (1): Linear(in_features=256, out_features=256, bias=True)
+            )
+            (block1): Block(
+              (proj): WeightStandardizedConv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 128, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (block2): Block(
+              (proj): WeightStandardizedConv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 128, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (res_conv): Identity()
+          )
+          (2): Residual(
+            (fn): PreNorm(
+              (fn): LinearAttention(
+                (to_qkv): Conv2d(128, 384, kernel_size=(1, 1), stride=(1, 1), bias=False)
+                (to_out): Sequential(
+                  (0): Conv2d(128, 128, kernel_size=(1, 1), stride=(1, 1))
+                  (1): LayerNorm()
+                )
+              )
+              (norm): LayerNorm()
+            )
+          )
+          (3): Conv2d(128, 256, kernel_size=(4, 4), stride=(2, 2), padding=(1, 1))
+        )
+        (3): ModuleList(
+          (0-1): 2 x ResnetBlock(
+            (mlp): Sequential(
+              (0): SiLU()
+              (1): Linear(in_features=256, out_features=512, bias=True)
+            )
+            (block1): Block(
+              (proj): WeightStandardizedConv2d(256, 256, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 256, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (block2): Block(
+              (proj): WeightStandardizedConv2d(256, 256, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 256, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (res_conv): Identity()
+          )
+          (2): Residual(
+            (fn): PreNorm(
+              (fn): LinearAttention(
+                (to_qkv): Conv2d(256, 384, kernel_size=(1, 1), stride=(1, 1), bias=False)
+                (to_out): Sequential(
+                  (0): Conv2d(128, 256, kernel_size=(1, 1), stride=(1, 1))
+                  (1): LayerNorm()
+                )
+              )
+              (norm): LayerNorm()
+            )
+          )
+          (3): Conv2d(256, 512, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+        )
+      )
+      (ups): ModuleList(
+        (0): ModuleList(
+          (0-1): 2 x ResnetBlock(
+            (mlp): Sequential(
+              (0): SiLU()
+              (1): Linear(in_features=256, out_features=1024, bias=True)
+            )
+            (block1): Block(
+              (proj): WeightStandardizedConv2d(768, 512, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 512, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (block2): Block(
+              (proj): WeightStandardizedConv2d(512, 512, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 512, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (res_conv): Conv2d(768, 512, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (2): Residual(
+            (fn): PreNorm(
+              (fn): LinearAttention(
+                (to_qkv): Conv2d(512, 384, kernel_size=(1, 1), stride=(1, 1), bias=False)
+                (to_out): Sequential(
+                  (0): Conv2d(128, 512, kernel_size=(1, 1), stride=(1, 1))
+                  (1): LayerNorm()
+                )
+              )
+              (norm): LayerNorm()
+            )
+          )
+          (3): Sequential(
+            (0): Upsample(scale_factor=2.0, mode='nearest')
+            (1): Conv2d(512, 256, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+          )
+        )
+        (1): ModuleList(
+          (0-1): 2 x ResnetBlock(
+            (mlp): Sequential(
+              (0): SiLU()
+              (1): Linear(in_features=256, out_features=512, bias=True)
+            )
+            (block1): Block(
+              (proj): WeightStandardizedConv2d(384, 256, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 256, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (block2): Block(
+              (proj): WeightStandardizedConv2d(256, 256, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 256, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (res_conv): Conv2d(384, 256, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (2): Residual(
+            (fn): PreNorm(
+              (fn): LinearAttention(
+                (to_qkv): Conv2d(256, 384, kernel_size=(1, 1), stride=(1, 1), bias=False)
+                (to_out): Sequential(
+                  (0): Conv2d(128, 256, kernel_size=(1, 1), stride=(1, 1))
+                  (1): LayerNorm()
+                )
+              )
+              (norm): LayerNorm()
+            )
+          )
+          (3): Sequential(
+            (0): Upsample(scale_factor=2.0, mode='nearest')
+            (1): Conv2d(256, 128, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+          )
+        )
+        (2): ModuleList(
+          (0-1): 2 x ResnetBlock(
+            (mlp): Sequential(
+              (0): SiLU()
+              (1): Linear(in_features=256, out_features=256, bias=True)
+            )
+            (block1): Block(
+              (proj): WeightStandardizedConv2d(192, 128, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 128, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (block2): Block(
+              (proj): WeightStandardizedConv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 128, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (res_conv): Conv2d(192, 128, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (2): Residual(
+            (fn): PreNorm(
+              (fn): LinearAttention(
+                (to_qkv): Conv2d(128, 384, kernel_size=(1, 1), stride=(1, 1), bias=False)
+                (to_out): Sequential(
+                  (0): Conv2d(128, 128, kernel_size=(1, 1), stride=(1, 1))
+                  (1): LayerNorm()
+                )
+              )
+              (norm): LayerNorm()
+            )
+          )
+          (3): Sequential(
+            (0): Upsample(scale_factor=2.0, mode='nearest')
+            (1): Conv2d(128, 64, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+          )
+        )
+        (3): ModuleList(
+          (0-1): 2 x ResnetBlock(
+            (mlp): Sequential(
+              (0): SiLU()
+              (1): Linear(in_features=256, out_features=128, bias=True)
+            )
+            (block1): Block(
+              (proj): WeightStandardizedConv2d(128, 64, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 64, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (block2): Block(
+              (proj): WeightStandardizedConv2d(64, 64, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+              (norm): GroupNorm(8, 64, eps=1e-05, affine=True)
+              (act): SiLU()
+            )
+            (res_conv): Conv2d(128, 64, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (2): Residual(
+            (fn): PreNorm(
+              (fn): LinearAttention(
+                (to_qkv): Conv2d(64, 384, kernel_size=(1, 1), stride=(1, 1), bias=False)
+                (to_out): Sequential(
+                  (0): Conv2d(128, 64, kernel_size=(1, 1), stride=(1, 1))
+                  (1): LayerNorm()
+                )
+              )
+              (norm): LayerNorm()
+            )
+          )
+          (3): Conv2d(64, 64, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+        )
+      )
+      (mid_block1): ResnetBlock(
+        (mlp): Sequential(
+          (0): SiLU()
+          (1): Linear(in_features=256, out_features=1024, bias=True)
+        )
+        (block1): Block(
+          (proj): WeightStandardizedConv2d(512, 512, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+          (norm): GroupNorm(8, 512, eps=1e-05, affine=True)
+          (act): SiLU()
+        )
+        (block2): Block(
+          (proj): WeightStandardizedConv2d(512, 512, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+          (norm): GroupNorm(8, 512, eps=1e-05, affine=True)
+          (act): SiLU()
+        )
+        (res_conv): Identity()
+      )
+      (mid_attn): Residual(
+        (fn): PreNorm(
+          (fn): Attention(
+            (to_qkv): Conv2d(512, 384, kernel_size=(1, 1), stride=(1, 1), bias=False)
+            (to_out): Conv2d(128, 512, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (norm): LayerNorm()
+        )
+      )
+      (mid_block2): ResnetBlock(
+        (mlp): Sequential(
+          (0): SiLU()
+          (1): Linear(in_features=256, out_features=1024, bias=True)
+        )
+        (block1): Block(
+          (proj): WeightStandardizedConv2d(512, 512, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+          (norm): GroupNorm(8, 512, eps=1e-05, affine=True)
+          (act): SiLU()
+        )
+        (block2): Block(
+          (proj): WeightStandardizedConv2d(512, 512, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+          (norm): GroupNorm(8, 512, eps=1e-05, affine=True)
+          (act): SiLU()
+        )
+        (res_conv): Identity()
+      )
+      (final_res_block): ResnetBlock(
+        (mlp): Sequential(
+          (0): SiLU()
+          (1): Linear(in_features=256, out_features=128, bias=True)
+        )
+        (block1): Block(
+          (proj): WeightStandardizedConv2d(128, 64, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+          (norm): GroupNorm(8, 64, eps=1e-05, affine=True)
+          (act): SiLU()
+        )
+        (block2): Block(
+          (proj): WeightStandardizedConv2d(64, 64, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+          (norm): GroupNorm(8, 64, eps=1e-05, affine=True)
+          (act): SiLU()
+        )
+        (res_conv): Conv2d(128, 64, kernel_size=(1, 1), stride=(1, 1))
+      )
+      (final_conv): Conv2d(64, 3, kernel_size=(1, 1), stride=(1, 1))
+    )
+  )
+  (NAFNet_refiner): NAFNet_Combine(
+    (intro): Conv2d(3, 64, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+    (ending): Conv2d(64, 3, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
+    (encoders): ModuleList(
+      (0): Sequential(
+        (0): NAFBlock(
+          (conv1): Conv2d(64, 128, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=128)
+          (conv3): Conv2d(64, 64, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(64, 64, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(64, 128, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(64, 64, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (1): NAFBlock(
+          (conv1): Conv2d(64, 128, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=128)
+          (conv3): Conv2d(64, 64, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(64, 64, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(64, 128, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(64, 64, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+      )
+      (1): Sequential(
+        (0): NAFBlock(
+          (conv1): Conv2d(128, 256, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(256, 256, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=256)
+          (conv3): Conv2d(128, 128, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(128, 128, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(128, 256, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(128, 128, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (1): NAFBlock(
+          (conv1): Conv2d(128, 256, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(256, 256, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=256)
+          (conv3): Conv2d(128, 128, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(128, 128, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(128, 256, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(128, 128, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+      )
+      (2): Sequential(
+        (0): NAFBlock(
+          (conv1): Conv2d(256, 512, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(512, 512, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=512)
+          (conv3): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(256, 512, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (1): NAFBlock(
+          (conv1): Conv2d(256, 512, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(512, 512, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=512)
+          (conv3): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(256, 512, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (2): NAFBlock(
+          (conv1): Conv2d(256, 512, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(512, 512, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=512)
+          (conv3): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(256, 512, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (3): NAFBlock(
+          (conv1): Conv2d(256, 512, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(512, 512, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=512)
+          (conv3): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(256, 512, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+      )
+      (3): Sequential(
+        (0): NAFBlock(
+          (conv1): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(1024, 1024, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=1024)
+          (conv3): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (1): NAFBlock(
+          (conv1): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(1024, 1024, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=1024)
+          (conv3): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (2): NAFBlock(
+          (conv1): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(1024, 1024, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=1024)
+          (conv3): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (3): NAFBlock(
+          (conv1): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(1024, 1024, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=1024)
+          (conv3): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (4): NAFBlock(
+          (conv1): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(1024, 1024, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=1024)
+          (conv3): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (5): NAFBlock(
+          (conv1): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(1024, 1024, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=1024)
+          (conv3): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (6): NAFBlock(
+          (conv1): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(1024, 1024, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=1024)
+          (conv3): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (7): NAFBlock(
+          (conv1): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(1024, 1024, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=1024)
+          (conv3): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+      )
+    )
+    (decoders): ModuleList(
+      (0): Sequential(
+        (0): NAFBlock(
+          (conv1): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(1024, 1024, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=1024)
+          (conv3): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (1): NAFBlock(
+          (conv1): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(1024, 1024, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=1024)
+          (conv3): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(512, 512, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+      )
+      (1): Sequential(
+        (0): NAFBlock(
+          (conv1): Conv2d(256, 512, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(512, 512, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=512)
+          (conv3): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(256, 512, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (1): NAFBlock(
+          (conv1): Conv2d(256, 512, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(512, 512, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=512)
+          (conv3): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(256, 512, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(256, 256, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+      )
+      (2): Sequential(
+        (0): NAFBlock(
+          (conv1): Conv2d(128, 256, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(256, 256, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=256)
+          (conv3): Conv2d(128, 128, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(128, 128, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(128, 256, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(128, 128, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (1): NAFBlock(
+          (conv1): Conv2d(128, 256, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(256, 256, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=256)
+          (conv3): Conv2d(128, 128, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(128, 128, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(128, 256, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(128, 128, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+      )
+      (3): Sequential(
+        (0): NAFBlock(
+          (conv1): Conv2d(64, 128, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=128)
+          (conv3): Conv2d(64, 64, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(64, 64, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(64, 128, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(64, 64, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+        (1): NAFBlock(
+          (conv1): Conv2d(64, 128, kernel_size=(1, 1), stride=(1, 1))
+          (conv2): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=128)
+          (conv3): Conv2d(64, 64, kernel_size=(1, 1), stride=(1, 1))
+          (sca): Sequential(
+            (0): AdaptiveAvgPool2d(output_size=1)
+            (1): Conv2d(64, 64, kernel_size=(1, 1), stride=(1, 1))
+          )
+          (sg): SimpleGate()
+          (conv4): Conv2d(64, 128, kernel_size=(1, 1), stride=(1, 1))
+          (conv5): Conv2d(64, 64, kernel_size=(1, 1), stride=(1, 1))
+          (norm1): LayerNorm2d()
+          (norm2): LayerNorm2d()
+          (dropout1): Identity()
+          (dropout2): Identity()
+        )
+      )
+    )
+    (middle_blks): Sequential(
+      (0): NAFBlock(
+        (conv1): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv2): Conv2d(2048, 2048, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=2048)
+        (conv3): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (sca): Sequential(
+          (0): AdaptiveAvgPool2d(output_size=1)
+          (1): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        )
+        (sg): SimpleGate()
+        (conv4): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv5): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (norm1): LayerNorm2d()
+        (norm2): LayerNorm2d()
+        (dropout1): Identity()
+        (dropout2): Identity()
+      )
+      (1): NAFBlock(
+        (conv1): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv2): Conv2d(2048, 2048, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=2048)
+        (conv3): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (sca): Sequential(
+          (0): AdaptiveAvgPool2d(output_size=1)
+          (1): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        )
+        (sg): SimpleGate()
+        (conv4): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv5): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (norm1): LayerNorm2d()
+        (norm2): LayerNorm2d()
+        (dropout1): Identity()
+        (dropout2): Identity()
+      )
+      (2): NAFBlock(
+        (conv1): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv2): Conv2d(2048, 2048, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=2048)
+        (conv3): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (sca): Sequential(
+          (0): AdaptiveAvgPool2d(output_size=1)
+          (1): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        )
+        (sg): SimpleGate()
+        (conv4): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv5): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (norm1): LayerNorm2d()
+        (norm2): LayerNorm2d()
+        (dropout1): Identity()
+        (dropout2): Identity()
+      )
+      (3): NAFBlock(
+        (conv1): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv2): Conv2d(2048, 2048, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=2048)
+        (conv3): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (sca): Sequential(
+          (0): AdaptiveAvgPool2d(output_size=1)
+          (1): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        )
+        (sg): SimpleGate()
+        (conv4): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv5): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (norm1): LayerNorm2d()
+        (norm2): LayerNorm2d()
+        (dropout1): Identity()
+        (dropout2): Identity()
+      )
+      (4): NAFBlock(
+        (conv1): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv2): Conv2d(2048, 2048, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=2048)
+        (conv3): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (sca): Sequential(
+          (0): AdaptiveAvgPool2d(output_size=1)
+          (1): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        )
+        (sg): SimpleGate()
+        (conv4): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv5): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (norm1): LayerNorm2d()
+        (norm2): LayerNorm2d()
+        (dropout1): Identity()
+        (dropout2): Identity()
+      )
+      (5): NAFBlock(
+        (conv1): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv2): Conv2d(2048, 2048, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=2048)
+        (conv3): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (sca): Sequential(
+          (0): AdaptiveAvgPool2d(output_size=1)
+          (1): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        )
+        (sg): SimpleGate()
+        (conv4): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv5): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (norm1): LayerNorm2d()
+        (norm2): LayerNorm2d()
+        (dropout1): Identity()
+        (dropout2): Identity()
+      )
+      (6): NAFBlock(
+        (conv1): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv2): Conv2d(2048, 2048, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=2048)
+        (conv3): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (sca): Sequential(
+          (0): AdaptiveAvgPool2d(output_size=1)
+          (1): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        )
+        (sg): SimpleGate()
+        (conv4): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv5): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (norm1): LayerNorm2d()
+        (norm2): LayerNorm2d()
+        (dropout1): Identity()
+        (dropout2): Identity()
+      )
+      (7): NAFBlock(
+        (conv1): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv2): Conv2d(2048, 2048, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=2048)
+        (conv3): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (sca): Sequential(
+          (0): AdaptiveAvgPool2d(output_size=1)
+          (1): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        )
+        (sg): SimpleGate()
+        (conv4): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv5): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (norm1): LayerNorm2d()
+        (norm2): LayerNorm2d()
+        (dropout1): Identity()
+        (dropout2): Identity()
+      )
+      (8): NAFBlock(
+        (conv1): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv2): Conv2d(2048, 2048, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=2048)
+        (conv3): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (sca): Sequential(
+          (0): AdaptiveAvgPool2d(output_size=1)
+          (1): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        )
+        (sg): SimpleGate()
+        (conv4): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv5): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (norm1): LayerNorm2d()
+        (norm2): LayerNorm2d()
+        (dropout1): Identity()
+        (dropout2): Identity()
+      )
+      (9): NAFBlock(
+        (conv1): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv2): Conv2d(2048, 2048, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=2048)
+        (conv3): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (sca): Sequential(
+          (0): AdaptiveAvgPool2d(output_size=1)
+          (1): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        )
+        (sg): SimpleGate()
+        (conv4): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv5): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (norm1): LayerNorm2d()
+        (norm2): LayerNorm2d()
+        (dropout1): Identity()
+        (dropout2): Identity()
+      )
+      (10): NAFBlock(
+        (conv1): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv2): Conv2d(2048, 2048, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=2048)
+        (conv3): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (sca): Sequential(
+          (0): AdaptiveAvgPool2d(output_size=1)
+          (1): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        )
+        (sg): SimpleGate()
+        (conv4): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv5): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (norm1): LayerNorm2d()
+        (norm2): LayerNorm2d()
+        (dropout1): Identity()
+        (dropout2): Identity()
+      )
+      (11): NAFBlock(
+        (conv1): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv2): Conv2d(2048, 2048, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=2048)
+        (conv3): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (sca): Sequential(
+          (0): AdaptiveAvgPool2d(output_size=1)
+          (1): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        )
+        (sg): SimpleGate()
+        (conv4): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1))
+        (conv5): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1))
+        (norm1): LayerNorm2d()
+        (norm2): LayerNorm2d()
+        (dropout1): Identity()
+        (dropout2): Identity()
+      )
+    )
+    (ups): ModuleList(
+      (0): Sequential(
+        (0): Conv2d(1024, 2048, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (1): PixelShuffle(upscale_factor=2)
+      )
+      (1): Sequential(
+        (0): Conv2d(512, 1024, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (1): PixelShuffle(upscale_factor=2)
+      )
+      (2): Sequential(
+        (0): Conv2d(256, 512, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (1): PixelShuffle(upscale_factor=2)
+      )
+      (3): Sequential(
+        (0): Conv2d(128, 256, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (1): PixelShuffle(upscale_factor=2)
+      )
+    )
+    (downs): ModuleList(
+      (0): Conv2d(64, 128, kernel_size=(2, 2), stride=(2, 2))
+      (1): Conv2d(128, 256, kernel_size=(2, 2), stride=(2, 2))
+      (2): Conv2d(256, 512, kernel_size=(2, 2), stride=(2, 2))
+      (3): Conv2d(512, 1024, kernel_size=(2, 2), stride=(2, 2))
+    )
+  )
+)
+
+====================================
+

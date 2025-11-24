@@ -791,7 +791,7 @@ class ResidualDiffusion(nn.Module):
         register_buffer('posterior_variance', posterior_variance)
         register_buffer('posterior_log_variance_clipped',
                         torch.log(posterior_variance.clamp(min=1e-20)))
-        self.emb_norm = nn.LayerNorm(4096)
+
         self.posterior_mean_coef1[0] = 0
         self.posterior_mean_coef2[0] = 0
         self.posterior_mean_coef3[0] = 1
@@ -871,7 +871,6 @@ class ResidualDiffusion(nn.Module):
 
         B, T, D = emb.shape
         emb_mean = emb.mean(dim=1)   # (B, D)
-        emb_mean = self.emb_norm(emb_mean)
 
     # If D matches the proj's expected input, use it.
     # Otherwise create a temporary projection on-the-fly (or raise).
@@ -1041,8 +1040,8 @@ class ResidualDiffusion(nn.Module):
         embedding=embedding_cat[0]
         embedding_target=embedding_cat[1]
         embedding_res = embedding_target - embedding
+        embedding_proj = self.project_embedding(embedding)
         embedding_feat = self.project_embedding(embedding_res)
-        embedding_new= self.project_embedding(embedding)
 
         batch, device, total_timesteps, sampling_timesteps, eta, objective = shape[
             0], self.betas.device, self.num_timesteps, self.sampling_timesteps, self.ddim_sampling_eta, self.objective
@@ -1078,9 +1077,7 @@ class ResidualDiffusion(nn.Module):
             pred_res = preds.pred_res
             pred_noise = preds.pred_noise
             x_start = preds.pred_x_start
-            if embedding_feat is not None:
-       
-                pred_res = pred_res - embedding_feat
+            
 
             if time_next < 0:
                 img = x_start
@@ -1110,9 +1107,8 @@ class ResidualDiffusion(nn.Module):
             else:
                 noise = torch.randn_like(img)
             if type == "use_pred_noise":
-                emb_res=pred_res+embedding_feat
-                x_inp=x_input+embedding_new
-                img = img - alpha*emb_res + delta*x_inp + sigma2.sqrt()*noise
+             
+                img = img - alpha*pred_res - alpha*embedding_feat + delta*x_input + delta*embedding_proj + sigma2.sqrt()*noise
             elif type == "use_x_start":
                 # img = sqrt_betas2_cumsum_next_minus_sigma2_divided_betas_cumsum*img + \
                 #     (1-sqrt_betas2_cumsum_next_minus_sigma2_divided_betas_cumsum)*x_start + \
@@ -1162,19 +1158,16 @@ class ResidualDiffusion(nn.Module):
             size = (batch_size, channels, image_size, image_size)
         return sample_fn(x_input, size, last=last, task=task,embedding=embedding)
 
-    def q_sample(self, x_start, x_res, condition, t,embedding_feat=None,embedding=None, noise=None):
+    def q_sample(self, x_start, x_res, condition, t,embedding_feat=None,embedding_proj=None, noise=None):
         noise = default(noise, lambda: torch.randn_like(x_start))
-        embedding = self.project_embedding(embedding) 
-
-        x_res=x_res+embedding_feat 
-        condition=condition+embedding
-
 
         return (
             x_start
         + extract(self.alphas_cumsum, t, x_start.shape) * x_res
+        + extract(self.alphas_cumsum, t, x_start.shape) * embedding_feat
         + extract(self.betas_cumsum, t, x_start.shape) * noise
         - extract(self.delta_cumsum, t, x_start.shape) * condition
+        - extract(self.delta_cumsum, t, x_start.shape) * embedding_proj
         )
 
     @property
@@ -1202,9 +1195,10 @@ class ResidualDiffusion(nn.Module):
 
         b, c, h, w = x_start.shape
         embedding_feat = self.project_embedding(embedding_res) 
+        embed_proj=self.project_embedding(embedding) 
 
         # noise sample
-        x = self.q_sample(x_start, x_res, x_input, t,embedding_feat=embedding_feat,embedding=embedding, noise=noise)
+        x = self.q_sample(x_start, x_res, x_input, t,embedding_feat=embedding_feat,embedding_proj=embed_proj, noise=noise)
 
         # predict and take gradient step
         if not self.condition:
@@ -1324,12 +1318,12 @@ class Trainer(object):
 
         if self.condition:
             if opts.phase == "train":
-                self.dl_fog = cycle(self.accelerator.prepare(DataLoader(dataset[0], batch_size=1, shuffle=True, pin_memory=True, num_workers=4)))
-                self.dl_light = cycle(self.accelerator.prepare(DataLoader(dataset[1], batch_size=1, shuffle=True, pin_memory=True, num_workers=4)))
-                self.dl_rain = cycle(self.accelerator.prepare(DataLoader(dataset[2], batch_size=1, shuffle=True, pin_memory=True, num_workers=4)))
-                self.dl_snow = cycle(self.accelerator.prepare(DataLoader(dataset[3], batch_size=1, shuffle=True, pin_memory=True, num_workers=4)))
+                self.dl_fog = cycle(self.accelerator.prepare(DataLoader(dataset[0], batch_size=4, shuffle=True, pin_memory=True, num_workers=4)))
+                self.dl_light = cycle(self.accelerator.prepare(DataLoader(dataset[1], batch_size=8, shuffle=True, pin_memory=True, num_workers=4)))
+                self.dl_rain = cycle(self.accelerator.prepare(DataLoader(dataset[2], batch_size=4, shuffle=True, pin_memory=True, num_workers=4)))
+                self.dl_snow = cycle(self.accelerator.prepare(DataLoader(dataset[3], batch_size=4, shuffle=True, pin_memory=True, num_workers=4)))
                 self.dl_blur = cycle(self.accelerator.prepare(DataLoader(dataset[4], batch_size=1, shuffle=True, pin_memory=True, num_workers=1)))
-                self.dl_mixed = cycle(self.accelerator.prepare(DataLoader(dataset[5], batch_size=1, shuffle=True, pin_memory=True, num_workers=4)))
+                self.dl_mixed = cycle(self.accelerator.prepare(DataLoader(dataset[5], batch_size=4, shuffle=True, pin_memory=True, num_workers=4)))
                 self.val_dl_light = self.accelerator.prepare(DataLoader(dataset_val[0], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
                 self.val_dl_haze = self.accelerator.prepare(DataLoader(dataset_val[1], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
                 self.val_dl_rain = self.accelerator.prepare(DataLoader(dataset_val[2], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))

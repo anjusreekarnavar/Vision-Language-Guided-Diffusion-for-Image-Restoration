@@ -402,6 +402,7 @@ class LLAVAEmbeddingProjector(nn.Module):
         v_final = self.final_proj(v_global)
         return v_final
 
+
 class Unet(nn.Module):
     def __init__(
         self,
@@ -676,35 +677,22 @@ def betas_for_alpha_bar(num_diffusion_timesteps, max_beta=0.999) -> torch.Tensor
         t2 = (i + 1) / num_diffusion_timesteps
         betas.append(min(1 - alpha_bar(t2) / alpha_bar(t1), max_beta))
     return torch.tensor(betas, dtype=torch.float32)
-
-class EmbeddingProjectSpatial(nn.Module):
-    def __init__(self, embed_dim=4096, H=256, W=256):
+class SpatialFiLM(nn.Module):
+    def __init__(self, embedding_dim, num_channels, height, width):
         super().__init__()
-        self.H = H
-        self.W = W
-        self.fc = nn.Linear(embed_dim, H * W)
+        self.height = height
+        self.width = width
+        self.num_channels = num_channels
+        self.film_proj = nn.Linear(embedding_dim, num_channels * 2)
 
-    def forward(self, emb):
-        """
-        emb: (B, 4096) or (B, T, 4096)
-        """
-        # 1. If embedding has temporal dimension (CLIP tokens)
-        if emb.dim() == 3:               # (B, T, D)
-            emb = emb.mean(dim=1)        # → (B, D)
+    def forward(self, embedding):
+        # embedding: [B, embedding_dim]
+        gamma_beta = self.film_proj(embedding)  # [B, 2*C]
+        gamma, beta = torch.chunk(gamma_beta, 2, dim=1)  # each [B, C]
+        gamma = gamma.reshape(-1, self.num_channels, 1, 1).expand(-1, self.num_channels, self.height, self.width)
+        beta  = beta.reshape(-1, self.num_channels, 1, 1).expand(-1, self.num_channels, self.height, self.width)
+        return gamma, beta
 
-        # 2. L2 normalize
-        emb = emb / (emb.norm(dim=-1, keepdim=True) + 1e-6)
-
-        # 3. Zero-mean, unit-std (per batch item)
-        mu = emb.mean(dim=1, keepdim=True)
-        sigma = emb.std(dim=1, keepdim=True) + 1e-6
-        emb = (emb - mu) / sigma
-
-        # 4. Project to spatial map
-        w = self.fc(emb)                  # (B, H*W)
-
-        # 5. Reshape to spatial feature
-        return w.view(-1, 1, self.H, self.W)  # (B, 1, H, W)
 
 class ResidualDiffusion(nn.Module):
     def __init__(
@@ -734,14 +722,13 @@ class ResidualDiffusion(nn.Module):
         self.condition = condition
         self.test_res_or_noise = test_res_or_noise
         self.delta_end = delta_end
-        self.lambda_emb = 0.01
 
         if self.condition:
             self.sum_scale = sum_scale if sum_scale else 0.01
             # ddim_sampling_eta = 0.25
         else:
             self.sum_scale = sum_scale if sum_scale else 1.
-        self.embedding_proj = EmbeddingProjectSpatial()
+       
 
 
         beta_schedule = "linear"
@@ -818,6 +805,9 @@ class ResidualDiffusion(nn.Module):
         self.posterior_mean_coef2[0] = 0
         self.posterior_mean_coef3[0] = 1
         self.one_minus_alphas_cumsum[-1] = 1e-6
+        embed_dim = 4096
+        self.film = SpatialFiLM(embed_dim*2, model.channels, image_size, image_size)
+     
 
     def init(self):
         timesteps = 1000
@@ -884,9 +874,17 @@ class ResidualDiffusion(nn.Module):
         self.posterior_mean_coef2[0] = 0
         self.posterior_mean_coef3[0] = 1
         self.one_minus_alphas_cumsum[-1] = 1e-6
-   
-         
- 
+    
+    def compute_film(self, embedding, H, W):
+        """
+        embedding: (B, 2*embed_dim) concatenated degraded+target embeddings
+        returns gamma, beta of shape (B, C, H, W)
+        """
+        B = embedding.shape[0]
+        film_out = self.film_proj(embedding)  # (B, 2*C*H*W)
+        film_out = film_out.view(B, 2*self.channels, H, W)
+        gamma, beta = film_out.chunk(2, dim=1)
+        return gamma, beta
 
     def predict_noise_from_res(self, x_t, t, x_input, pred_res):
         return (
@@ -921,7 +919,7 @@ class ResidualDiffusion(nn.Module):
             self.posterior_log_variance_clipped, t, x_t.shape)
         return posterior_mean, posterior_variance, posterior_log_variance_clipped
 
-    def model_predictions(self, x_input, x, t, task=None, clip_denoised=True,embedding=None):
+    def model_predictions(self, x_input, x, t, task=None, embedding_target=None, clip_denoised=True,embedding=None):
         if not self.condition:
             x_in = x
         else:
@@ -972,7 +970,7 @@ class ResidualDiffusion(nn.Module):
             pred_noise = self.predict_noise_from_res(x, t, x_input, pred_res)
             x_start = x_input - pred_res
             x_start = maybe_clip(x_start)
-
+ 
         return ModelResPrediction(pred_res, pred_noise, x_start)
 
     def p_mean_variance(self, x_input, x, t,embedding=None):
@@ -1037,9 +1035,10 @@ class ResidualDiffusion(nn.Module):
         embedding_cat=embedding
         embedding=embedding_cat[0]
         embedding_target=embedding_cat[1]
-        embedding_res = embedding_target - embedding
-        embedding_feat = self.embedding_proj(embedding_res)
+        gamma, beta = self.film(torch.cat([embedding, embedding_target], dim=-1).mean(dim=1))
+    
 
+    
         batch, device, total_timesteps, sampling_timesteps, eta, objective = shape[
             0], self.betas.device, self.num_timesteps, self.sampling_timesteps, self.ddim_sampling_eta, self.objective
 
@@ -1069,11 +1068,16 @@ class ResidualDiffusion(nn.Module):
         for time, time_next in tqdm(time_pairs, desc='sampling loop time step'):
             time_cond = torch.full(
                 (batch,), time, device=device, dtype=torch.long)
-            preds = self.model_predictions(x_input, img, time_cond, task,embedding=embedding)
+            preds = self.model_predictions(x_input, img, time_cond, task,embedding_target=None,embedding=embedding)
 
             pred_res = preds.pred_res
+            pred_res_mod = gamma * pred_res + beta
+        
+
             pred_noise = preds.pred_noise
             x_start = preds.pred_x_start
+          
+
             if time_next < 0:
                 img = x_start
                 if not last:
@@ -1102,7 +1106,7 @@ class ResidualDiffusion(nn.Module):
             else:
                 noise = torch.randn_like(img)
             if type == "use_pred_noise":
-                img = img - alpha*pred_res + delta*x_input + sigma2.sqrt()*noise
+                img = img -  alpha * pred_res_mod + delta * x_input + sigma2.sqrt()*noise
             elif type == "use_x_start":
                 # img = sqrt_betas2_cumsum_next_minus_sigma2_divided_betas_cumsum*img + \
                 #     (1-sqrt_betas2_cumsum_next_minus_sigma2_divided_betas_cumsum)*x_start + \
@@ -1120,7 +1124,7 @@ class ResidualDiffusion(nn.Module):
             elif type == "special_eta_1":
                 img = img - alpha*pred_res - betas2/betas_cumsum*pred_noise + \
                     betas*betas2_cumsum_next.sqrt()/betas_cumsum*noise
-            img = (1 + self.lambda_emb * embedding_feat) * img       
+                  
             if not last:
                 img_list.append(img)
     
@@ -1152,14 +1156,19 @@ class ResidualDiffusion(nn.Module):
             size = (batch_size, channels, image_size, image_size)
         return sample_fn(x_input, size, last=last, task=task,embedding=embedding)
 
-    def q_sample(self, x_start, x_res, condition, t,embedding_feat=None, noise=None):
+    def q_sample(self, x_start, x_res, condition, t,embedding_cat, noise=None):
         noise = default(noise, lambda: torch.randn_like(x_start))
+        embedding_cat = embedding_cat.mean(dim=1)
+        gamma, beta = self.film(embedding_cat)
+        x_res_mod = gamma * x_res + beta
+     
 
-        x_t=x_start
-        + extract(self.alphas_cumsum, t, x_start.shape) * x_res
-        + extract(self.betas_cumsum, t, x_start.shape) * noise
-        - extract(self.delta_cumsum, t, x_start.shape) * condition
-        return ((1 + self.lambda_emb * embedding_feat) * x_t)
+   
+        return (
+            x_start+extract(self.alphas_cumsum, t, x_start.shape) * x_res_mod +
+            extract(self.betas_cumsum, t, x_start.shape) * noise -
+            extract(self.delta_cumsum, t, x_start.shape) * condition
+        )
 
     @property
     def loss_fn(self, loss_type='l1'):
@@ -1179,16 +1188,16 @@ class ResidualDiffusion(nn.Module):
             embedding=embedding_cat[0]
             embedding_target=embedding_cat[1]
        
-
-        embedding_res=embedding_target-embedding
+        embedding_cat = torch.cat([embedding, embedding_target], dim=-1)
+        #embedding_res=embedding_target-embedding
         noise = default(noise, lambda: torch.randn_like(x_start))
         x_res = x_input - x_start
 
         b, c, h, w = x_start.shape
-        embedding_feat = self.embedding_proj(embedding_res)
+        
 
         # noise sample
-        x = self.q_sample(x_start, x_res, x_input, t,embedding_feat=embedding_feat, noise=noise)
+        x = self.q_sample(x_start, x_res, x_input, t,embedding_cat, noise=noise)
 
         # predict and take gradient step
         if not self.condition:

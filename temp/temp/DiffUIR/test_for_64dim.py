@@ -98,6 +98,6 @@ if not trainer.accelerator.is_local_main_process:
     pass
 else:
     
-    trainer.load(30)
+    trainer.load(50)
     trainer.set_results_folder('./result')
     trainer.test(last=True)

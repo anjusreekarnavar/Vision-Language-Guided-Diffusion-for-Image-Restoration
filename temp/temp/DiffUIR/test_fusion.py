@@ -99,7 +99,7 @@ if not trainer.accelerator.is_local_main_process:
     pass
 else:
     
-    trainer.load(180)#best 70
+    trainer.load(220)#best 70
  
     trainer.set_results_folder('./result')
     trainer.test(last=True)

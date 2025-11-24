@@ -1040,7 +1040,8 @@ class ResidualDiffusion(nn.Module):
         embedding=embedding_cat[0]
         embedding_target=embedding_cat[1]
         embedding_res = embedding_target - embedding
-        embedding_feat = self.project_embedding(embedding)
+        embedding_proj = self.project_embedding(embedding)
+        embedding_feat = self.project_embedding(embedding_res)
 
         batch, device, total_timesteps, sampling_timesteps, eta, objective = shape[
             0], self.betas.device, self.num_timesteps, self.sampling_timesteps, self.ddim_sampling_eta, self.objective
@@ -1078,7 +1079,7 @@ class ResidualDiffusion(nn.Module):
             x_start = preds.pred_x_start
             if embedding_feat is not None:
        
-                pred_res = pred_res - embedding_feat
+               pred_res = pred_res - embedding_feat
 
             if time_next < 0:
                 img = x_start
@@ -1108,7 +1109,7 @@ class ResidualDiffusion(nn.Module):
             else:
                 noise = torch.randn_like(img)
             if type == "use_pred_noise":
-                img = img - alpha*pred_res + delta*x_input + sigma2.sqrt()*noise
+                img = img - alpha*pred_res - alpha*embedding_feat + delta*x_input + delta*embedding_proj + sigma2.sqrt()*noise
             elif type == "use_x_start":
                 # img = sqrt_betas2_cumsum_next_minus_sigma2_divided_betas_cumsum*img + \
                 #     (1-sqrt_betas2_cumsum_next_minus_sigma2_divided_betas_cumsum)*x_start + \
@@ -1158,15 +1159,16 @@ class ResidualDiffusion(nn.Module):
             size = (batch_size, channels, image_size, image_size)
         return sample_fn(x_input, size, last=last, task=task,embedding=embedding)
 
-    def q_sample(self, x_start, x_res, condition, t,embedding_feat=None, noise=None):
+    def q_sample(self, x_start, x_res, condition, t,embedding_feat=None,embedding_proj=None, noise=None):
         noise = default(noise, lambda: torch.randn_like(x_start))
 
         return (
             x_start
         + extract(self.alphas_cumsum, t, x_start.shape) * x_res
+        + extract(self.alphas_cumsum, t, x_start.shape) * embedding_feat
         + extract(self.betas_cumsum, t, x_start.shape) * noise
         - extract(self.delta_cumsum, t, x_start.shape) * condition
-        - extract(self.delta_cumsum, t, x_start.shape) * embedding_feat
+        - extract(self.delta_cumsum, t, x_start.shape) * embedding_proj
         )
 
     @property
@@ -1193,10 +1195,11 @@ class ResidualDiffusion(nn.Module):
         x_res = x_input - x_start
 
         b, c, h, w = x_start.shape
-        embedding_feat = self.project_embedding(embedding) 
+        embedding_feat = self.project_embedding(embedding_res) 
+        embed_proj=self.project_embedding(embedding) 
 
         # noise sample
-        x = self.q_sample(x_start, x_res, x_input, t,embedding_feat=embedding_feat, noise=noise)
+        x = self.q_sample(x_start, x_res, x_input, t,embedding_feat=embedding_feat,embedding_proj=embed_proj, noise=noise)
 
         # predict and take gradient step
         if not self.condition:

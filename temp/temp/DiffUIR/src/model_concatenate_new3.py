@@ -368,40 +368,39 @@ class Attention(nn.Module):
         out = rearrange(out, 'b h (x y) d -> b (h d) x y', x=h, y=w)
         return self.to_out(out)
 
-class GatedModulator(nn.Module):
-    def __init__(self, token_dim=4096, feature_dim=256):
+class PostConcatFusionBlock(nn.Module):
+    def __init__(self, in_channels, out_channels):
         super().__init__()
-        self.proj = nn.Linear(token_dim, feature_dim * 2)  # scale + shift
-
-    def forward(self, x, emb):
-        # x: (B, C, H, W)
-        # emb: (B, token_dim)
-        scale_shift = self.proj(emb)  # (B, 2*C)
-        scale, shift = scale_shift.chunk(2, dim=1)
-        scale = torch.sigmoid(scale).unsqueeze(-1).unsqueeze(-1)
-        shift = shift.unsqueeze(-1).unsqueeze(-1)
-        return x * scale + shift
-
-class TokenTransformerBlock(nn.Module):
-    def __init__(self, dim, heads=8, dim_head=64, mlp_mult=4):
-        super().__init__()
-        self.norm1 = nn.LayerNorm(dim)
-        self.attn = nn.MultiheadAttention(embed_dim=dim, num_heads=heads, batch_first=True)
-
-        hidden_dim = dim * mlp_mult
-        self.norm2 = nn.LayerNorm(dim)
-        self.mlp = nn.Sequential(
-            nn.Linear(dim, hidden_dim),
-            nn.GELU(),
-            nn.Linear(hidden_dim, dim)
+        # in_channels: degraded_img + noisy_sample + V_broadcast
+        # out_channels: init_dim (e.g., dim)
+        self.fusion = nn.Sequential(
+            # Layer 1: Interpret the highly dimensional concatenated input
+            nn.Conv2d(in_channels, out_channels, kernel_size=7, padding=3),
+            nn.SiLU(),
+            # Layer 2: Deeper interpretation of the fused features
+            nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1),
+            nn.SiLU()
         )
-
+        
     def forward(self, x):
-        h, _ = self.attn(self.norm1(x), self.norm1(x), self.norm1(x))
-        x = x + h
-        x = x + self.mlp(self.norm2(x))
-        return x
+        return self.fusion(x)
 
+
+class LLAVAEmbeddingProjector(nn.Module):
+    # (Existing implementation remains the same: pools 512 tokens, projects 4096 -> 256)
+    def __init__(self, input_dim=4096, sequence_len=512, output_dim=256):
+        super().__init__()
+        self.token_proj = nn.Linear(input_dim, output_dim) 
+        self.final_proj = nn.Sequential(
+            nn.SiLU(),
+            nn.Linear(output_dim, output_dim)
+        )
+    def forward(self, llava_embedding):
+        x = F.layer_norm(llava_embedding, llava_embedding.shape[1:]) # Apply Layer Norm
+        x = self.token_proj(x)
+        v_global = x.mean(dim=1)
+        v_final = self.final_proj(v_global)
+        return v_final
 
 class Unet(nn.Module):
     def __init__(
@@ -423,14 +422,18 @@ class Unet(nn.Module):
         self.channels = channels
         self.depth = len(dim_mults)
         input_channels = channels + channels * (1 if condition else 0)
-       
+        input_channels+=256
         init_dim = default(init_dim, dim)
         self.init_conv = nn.Conv2d(input_channels, init_dim, 7, padding=3)
 
         dims = [init_dim, *map(lambda m: dim * m, dim_mults)]
         in_out = list(zip(dims[:-1], dims[1:]))
         block_klass = partial(ResnetBlock, groups=resnet_block_groups)
-    
+        self.fusion_block = PostConcatFusionBlock(
+            in_channels=input_channels, 
+            out_channels=init_dim
+        )
+
         # Time embedding
         time_dim = dim * 4
         if learned_sinusoidal_cond or random_fourier_features:
@@ -446,7 +449,14 @@ class Unet(nn.Module):
             nn.GELU(),
             nn.Linear(time_dim, time_dim)
         )
-     
+        # NEW: Initialize the projector inside the UNet
+        self.llava_projector = LLAVAEmbeddingProjector(
+            input_dim=4096, 
+            sequence_len=512, 
+            output_dim=256
+        )
+        
+      
         # UNet downsampling blocks
         self.downs = nn.ModuleList([])
         self.ups = nn.ModuleList([])
@@ -478,7 +488,6 @@ class Unet(nn.Module):
 
         self.final_res_block = block_klass(dim * 2, dim, time_emb_dim=time_dim)
         self.final_conv = nn.Conv2d(dim, self.out_dim, 1)
-        self.modulator = GatedModulator(token_dim=4096, feature_dim=dim)
 
     def check_image_size(self, x, h, w):
         s = int(math.pow(2, self.depth))
@@ -488,14 +497,27 @@ class Unet(nn.Module):
         return x
 
     def forward(self, x, time, embedding=None):
-        
+
+      
         H, W = x.shape[2:]
         x = self.check_image_size(x, H, W)
         B,C,_,_=x.shape
     
-    
-        x = self.init_conv(x)
-        x = self.modulator(x, embedding)
+        c_vec = self.llava_projector(embedding)
+       
+            
+            # Broadcast: (B, 256) -> (B, 256, H, W)
+        V_broadcast = c_vec[:, :, None, None].expand(
+                x.shape[0], 256, H, W
+            )
+        
+            
+            # 3. Concatenate the broadcasted embedding map with the base features
+            # x_final shape: (B, init_dim + 256, H, W)
+        x = torch.cat([x, V_broadcast], dim=1) 
+
+
+        x = self.fusion_block(x)
 
         r = x.clone()
         t = self.time_mlp(time)
@@ -576,15 +598,13 @@ class UnetRes(nn.Module):
                         random_fourier_features=random_fourier_features,
                         learned_sinusoidal_dim=learned_sinusoidal_dim,
                         condition=condition)
-        self.token_transformer = TokenTransformerBlock(dim=4096)
+
     def forward(self, x, time,embedding=None):
         if self.objective == "pred_noise":
             time = time[1]
         elif self.objective == "pred_res":
             time = time[0]
-        token_emb = self.token_transformer(embedding)  # (B, 512, 4096)
-        token_emb = token_emb.mean(dim=1)   
-        return [self.unet0(x, time,embedding=token_emb)]
+        return [self.unet0(x, time,embedding=embedding)]
 
 # gaussian diffusion trainer class
 
@@ -658,6 +678,9 @@ def betas_for_alpha_bar(num_diffusion_timesteps, max_beta=0.999) -> torch.Tensor
     return torch.tensor(betas, dtype=torch.float32)
 
 
+
+
+
 class ResidualDiffusion(nn.Module):
     def __init__(
         self,
@@ -692,6 +715,7 @@ class ResidualDiffusion(nn.Module):
             # ddim_sampling_eta = 0.25
         else:
             self.sum_scale = sum_scale if sum_scale else 1.
+  
 
         beta_schedule = "linear"
         beta_start = 0.0001
@@ -741,6 +765,13 @@ class ResidualDiffusion(nn.Module):
         assert self.sampling_timesteps <= timesteps
         self.is_ddim_sampling = self.sampling_timesteps < timesteps
         self.ddim_sampling_eta = ddim_sampling_eta
+        self.proj_deg = nn.Linear(4096, self.channels)
+        self.proj_res = nn.Linear(4096, self.channels)
+
+        self.lambda_C = nn.Parameter(torch.tensor(0.05))
+        self.lambda_R = nn.Parameter(torch.tensor(0.05))
+
+
 
         def register_buffer(name, val): return self.register_buffer(
             name, val.to(torch.float32))
@@ -833,6 +864,14 @@ class ResidualDiffusion(nn.Module):
         self.posterior_mean_coef2[0] = 0
         self.posterior_mean_coef3[0] = 1
         self.one_minus_alphas_cumsum[-1] = 1e-6
+    
+    def embed_to_image(self, E, H, W, proj):
+    # E: (B, 512, 4096) description embedding
+        pooled = E.mean(dim=1)        # (B,4096)
+        c = proj(pooled)              # (B,C)
+        return c[:, :, None, None].expand(-1,-1,H,W)
+
+
 
     def predict_noise_from_res(self, x_t, t, x_input, pred_res):
         return (
@@ -979,7 +1018,20 @@ class ResidualDiffusion(nn.Module):
 
     @torch.no_grad()
     def ddim_sample(self, x_input, shape, last=True, task=None,embedding=None):
+    
         x_input = x_input[0]
+    
+        embedding_cat=embedding
+        embedding=embedding_cat[0]
+        embedding_target=embedding_cat[1]
+        E_deg, E_target = embedding ,embedding_target
+        E_res = E_target - E_deg
+
+        P_deg = self.embed_to_image(E_deg,  256, 256, self.proj_deg)
+        P_res = self.embed_to_image(E_res, 256, 256, self.proj_res)
+
+      
+    
 
         batch, device, total_timesteps, sampling_timesteps, eta, objective = shape[
             0], self.betas.device, self.num_timesteps, self.sampling_timesteps, self.ddim_sampling_eta, self.objective
@@ -1015,6 +1067,7 @@ class ResidualDiffusion(nn.Module):
             pred_res = preds.pred_res
             pred_noise = preds.pred_noise
             x_start = preds.pred_x_start
+          
 
             if time_next < 0:
                 img = x_start
@@ -1044,7 +1097,11 @@ class ResidualDiffusion(nn.Module):
             else:
                 noise = torch.randn_like(img)
             if type == "use_pred_noise":
-                img = img - alpha*pred_res + delta*x_input + sigma2.sqrt()*noise
+                # img = sqrt_betas2_cumsum_next_minus_sigma2_divided_betas_cumsum*img + \
+                pred_res_mod = pred_res + self.lambda_R * P_res
+                x_input_mod  = x_input + self.lambda_C * P_deg
+                img = img - alpha*pred_res_mod + delta*x_input_mod + sigma2.sqrt()*noise
+                    
             elif type == "use_x_start":
                 # img = sqrt_betas2_cumsum_next_minus_sigma2_divided_betas_cumsum*img + \
                 #     (1-sqrt_betas2_cumsum_next_minus_sigma2_divided_betas_cumsum)*x_start + \
@@ -1094,13 +1151,20 @@ class ResidualDiffusion(nn.Module):
             size = (batch_size, channels, image_size, image_size)
         return sample_fn(x_input, size, last=last, task=task,embedding=embedding)
 
-    def q_sample(self, x_start, x_res, condition, t, noise=None):
+    def q_sample(self, x_start, x_res, condition, t, embedding,embedding_target,noise=None):
         noise = default(noise, lambda: torch.randn_like(x_start))
+        E_deg, E_target = embedding, embedding_target
+        E_res = E_target - E_deg
+       
+        P_deg = self.embed_to_image(E_deg,  256, 256, self.proj_deg)
+        P_res = self.embed_to_image(E_res, 256, 256, self.proj_res)
 
+        x_input_mod = condition + self.lambda_C * P_deg
+        x_res_mod   = x_res   + self.lambda_R * P_res
         return (
-            x_start+extract(self.alphas_cumsum, t, x_start.shape) * x_res +
+            x_start+extract(self.alphas_cumsum, t, x_start.shape) * x_res_mod +
             extract(self.betas_cumsum, t, x_start.shape) * noise -
-            extract(self.delta_cumsum, t, x_start.shape) * condition
+            extract(self.delta_cumsum, t, x_start.shape) * x_input_mod
         )
 
     @property
@@ -1117,16 +1181,20 @@ class ResidualDiffusion(nn.Module):
             x_input = 2 * imgs[1] - 1
             x_start = 2 * imgs[0] - 1  #gt:imgs[0], cond:imgs[1]
             task = imgs[2][0]
-            embedding=imgs[3]
+            embedding_cat=imgs[3]
+            embedding=embedding_cat[0]
+            embedding_target=embedding_cat[1]
+       
 
-
+       
         noise = default(noise, lambda: torch.randn_like(x_start))
         x_res = x_input - x_start
 
         b, c, h, w = x_start.shape
+        
 
         # noise sample
-        x = self.q_sample(x_start, x_res, x_input, t, noise=noise)
+        x = self.q_sample(x_start, x_res, x_input, t,embedding,embedding_target, noise=noise)
 
         # predict and take gradient step
         if not self.condition:
@@ -1342,7 +1410,9 @@ class Trainer(object):
                         cond_input = data["adap"].to(self.device)
                         task = data["A_paths"]
                         embed=data["embed"].to(self.device)
-                        data = [gt, cond_input, task,embed]
+                        embed_tar = data["embed_target"].to(self.device)
+                        embedding=[embed,embed_tar]
+                        data = [gt, cond_input, task,embedding]
                     else:
                         data = next(self.dl)
                         data = data[0] if isinstance(data, list) else data
@@ -1392,10 +1462,13 @@ class Trainer(object):
                                     x_input=items["adap"].to(self.device)
                                     gt=items["gt"].to(self.device)
                                     embed=items["embed"].to(self.device)
+                                    embed_tar = items["embed_target"].to(self.device)
+                                    embedding=[embed,embed_tar]
+                                   
 
-                                    loss_val=self.model([gt, x_input, items["A_paths"],embed])
+                                    loss_val=self.model([gt, x_input, items["A_paths"],embedding])
                                     val_loss+=sum([l.item() for l in loss_val])/len(loss_val)
-                                    all_images=self.ema.ema_model.sample(x_input,batch_size=1,last=True,task=items["A_paths"][0],embedding=embed)
+                                    all_images=self.ema.ema_model.sample(x_input,batch_size=1,last=True,task=items["A_paths"][0],embedding=embedding)
                                     sr_img = tensor2img(all_images[-1], rgb2bgr=True)
                                     gt_img = tensor2img(gt, rgb2bgr=True)
 
@@ -1475,9 +1548,11 @@ class Trainer(object):
                     x_input_sample = data["adap"].to(self.device)
                     gt = data["gt"].to(self.device)
                     embed = data["embed"].to(self.device)
+                    embed_tar = data["embed_target"].to(self.device)
+                    embedding=[embed,embed_tar]
 
                     all_images_list = list(self.ema.ema_model.sample(
-                            x_input_sample, batch_size=batches, last=last, embedding=embed))
+                            x_input_sample, batch_size=batches, last=last, embedding=embedding))
                 print(time.time()-start_time)
                 all_images_list = [all_images_list[-1]]
                 all_images = torch.cat(all_images_list, dim=0)

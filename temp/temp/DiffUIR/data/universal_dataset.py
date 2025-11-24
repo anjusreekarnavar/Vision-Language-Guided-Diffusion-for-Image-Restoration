@@ -51,8 +51,8 @@ class AlignedDataset_all(BaseDataset):
 
            
         else:
-           self.dir_A = os.path.join(opt.dataroot, 'haze/input') 
-           self.dir_B = os.path.join(opt.dataroot, 'haze/target')
+           self.dir_A = os.path.join(opt.dataroot, 'blur/input') 
+           self.dir_B = os.path.join(opt.dataroot, 'blur/target')
            # self.dir_A = os.path.join(opt.dataroot, 'Haze4K-V/test/input') 
            # self.dir_B = os.path.join(opt.dataroot, 'Haze4K-V/test/target')
             

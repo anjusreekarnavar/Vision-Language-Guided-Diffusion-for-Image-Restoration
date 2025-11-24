@@ -3,8 +3,8 @@ import os
 import sys
 import argparse
 from data import create_dataset
-from data.data_train_llava2 import AlignedDataset_all
-from data.data_val_llava2 import AlignedDataset_val
+from data.data_target_train import AlignedDataset_all
+from data.data_target_val import AlignedDataset_val
 from src.model_concatenate_new3 import (ResidualDiffusion, Trainer, Unet, UnetRes, set_seed)
 import warnings
 warnings.filterwarnings("ignore", category=FutureWarning)
@@ -98,7 +98,7 @@ trainer = Trainer(
     train_num_steps=train_num_steps,         # total training steps
     gradient_accumulate_every=2,    # gradient accumulation steps
     ema_decay=0.995,                # exponential moving average decay
-    amp=False,                        # turn on mixed precision
+    amp=True,                        # turn on mixed precision
     convert_image_to="RGB",
     results_folder = results_folder,
     condition=condition,

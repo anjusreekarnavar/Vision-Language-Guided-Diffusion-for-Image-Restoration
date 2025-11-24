@@ -69,10 +69,10 @@ class AlignedDataset_all(BaseDataset):
 
            
         else:
-            self.dir_A = os.path.join(opt.dataroot, 'haze/input') #Snow100K-S Snow100K-L
-            self.dir_B = os.path.join(opt.dataroot, 'haze/target')
-            self.embed=os.path.join(opt.dataroot, 'embedding/haze2')
-            self.embed_target=os.path.join('/scratch3/ven073/term1_inputs/datanew', 'target_embedding/test/haze')      
+            self.dir_A = os.path.join(opt.dataroot, 'double/input') #Snow100K-S Snow100K-L
+            self.dir_B = os.path.join(opt.dataroot, 'noise/target')
+            self.embed=os.path.join(opt.dataroot, 'embedding/double2')
+            self.embed_target=os.path.join('/scratch3/ven073/term1_inputs/datanew', 'target_embedding/test/noise')      
           #self.dir_A = os.path.join(opt.dataroot, 'Haze4K-V/test/input') #Snow100K-S Snow100K-L
           #self.dir_B = os.path.join(opt.dataroot, 'Haze4K-V/test/target')
           #self.embed=os.path.join(opt.dataroot, 'embeddings/haze2')

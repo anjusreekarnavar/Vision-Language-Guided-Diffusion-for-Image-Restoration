@@ -385,29 +385,19 @@ class Attention(nn.Module):
         out = rearrange(out, 'b h (x y) d -> b (h d) x y', x=h, y=w)
         return self.to_out(out)
 
-class ConditionalGating(nn.Module):
-    def __init__(self, channels, cond_dim=256, reduction=4):
-        super().__init__()
-        self.avg_pool = nn.AdaptiveAvgPool2d(1)
-        self.mlp = nn.Sequential(
-            nn.Linear(channels + cond_dim, channels // reduction),
-            nn.SiLU(),
-            nn.Linear(channels // reduction, channels),
-            nn.Sigmoid()
-        )
 
-    def forward(self, x, c_vec):
-        # Squeeze: B x C x H x W -> B x C
-        s = self.avg_pool(x).flatten(1) 
-        
-        # Fuse with condition: B x (C + Cond_dim)
-        fused = torch.cat([s, c_vec], dim=1)
-        
-        # Excitation/Gating: B x C -> B x C x 1 x 1
-        gating = self.mlp(fused).unsqueeze(-1).unsqueeze(-1)
-        
-        # Scale: Apply channel-wise weight
-        return x * gating
+class FeatureModulator(nn.Module):
+    def __init__(self, feature_dim):
+        super().__init__()
+        self.proj_scale = nn.Linear(256, feature_dim)
+        self.proj_shift = nn.Linear(256, feature_dim)
+        self.gate = nn.Parameter(torch.ones(1, feature_dim, 1, 1))
+
+    def forward(self, x_in, c_vec):
+        scale = self.proj_scale(c_vec)[:, :, None, None]
+        shift = self.proj_shift(c_vec)[:, :, None, None]
+        return x_in * (1 + scale) + shift + self.gate * 0 
+
 
 
 class LLAVAEmbeddingProjector(nn.Module):
@@ -446,7 +436,7 @@ class Unet(nn.Module):
         self.channels = channels
         self.depth = len(dim_mults)
         input_channels = channels + channels * (1 if condition else 0)
-        input_channels+=256
+    
         init_dim = default(init_dim, dim)
         self.init_conv = nn.Conv2d(input_channels, init_dim, 7, padding=3)
 
@@ -475,12 +465,12 @@ class Unet(nn.Module):
             sequence_len=512, 
             output_dim=256
         )
-        self.conditional_gating = ConditionalGating(channels=init_dim, cond_dim=256)
 
       
         # UNet downsampling blocks
         self.downs = nn.ModuleList([])
         self.ups = nn.ModuleList([])
+        
         for ind, (dim_in, dim_out) in enumerate(in_out):
             is_last = ind >= (len(in_out) - 1)
             self.downs.append(nn.ModuleList([
@@ -489,11 +479,12 @@ class Unet(nn.Module):
                 Residual(PreNorm(dim_in, LinearAttention(dim_in))),
                 Downsample(dim_in, dim_out) if not is_last else nn.Conv2d(dim_in, dim_out, 3, padding=1)
             ]))
-
+           
         mid_dim = dims[-1]
         self.mid_block1 = block_klass(mid_dim, mid_dim, time_emb_dim=time_dim)
         self.mid_attn = Residual(PreNorm(mid_dim, Attention(mid_dim)))
         self.mid_block2 = block_klass(mid_dim, mid_dim, time_emb_dim=time_dim)
+        self.mid_modulator = FeatureModulator(mid_dim)
 
         for ind, (dim_in, dim_out) in enumerate(reversed(in_out)):
             is_last = ind == (len(in_out) - 1)
@@ -503,7 +494,13 @@ class Unet(nn.Module):
                 Residual(PreNorm(dim_out, LinearAttention(dim_out))),
                 Upsample(dim_out, dim_in) if not is_last else nn.Conv2d(dim_out, dim_in, 3, padding=1)
             ]))
-
+           
+        self.stage_injectors = nn.ModuleList()
+        for dim_in, dim_out in in_out:
+            self.stage_injectors.append(FeatureModulator(dim_in))  # down1
+        self.mid_injector = FeatureModulator(dims[-1])            # mid
+        for dim_in, dim_out in reversed(in_out):
+            self.stage_injectors.append(FeatureModulator(dim_out))
         default_out_dim = channels * (1 if not learned_variance else 2)
         self.out_dim = default(out_dim, default_out_dim)
 
@@ -526,18 +523,17 @@ class Unet(nn.Module):
     
         c_vec = self.llava_projector(embedding)
             
-            # Broadcast: (B, 256) -> (B, 256, H, W)
-        V_broadcast = c_vec[:, :, None, None].expand(
-                x.shape[0], 256, H, W
-            )
-            
-            # 3. Concatenate the broadcasted embedding map with the base features
-            # x_final shape: (B, init_dim + 256, H, W)
-        x = torch.cat([x, V_broadcast], dim=1) 
+        x_img = self.init_conv(x)
+        residual = nn.Linear(256, x_img.shape[1]).to(x.device)(c_vec)
+        residual = residual[:, :, None, None].expand(B, x_img.shape[1], H, W)
+        gate = nn.Parameter(torch.ones(1, x_img.shape[1], 1, 1)).to(x.device)
+        x_img = x_img + gate * residual
 
+        scale = nn.Linear(256, x_img.shape[1]).to(x.device)(c_vec)[:, :, None, None]
+        shift = nn.Linear(256, x_img.shape[1]).to(x.device)(c_vec)[:, :, None, None]
+        x_img = x_img * (1 + scale) + shift
 
-        x = self.init_conv(x)
-        x = self.conditional_gating(x, c_vec)
+        x = x_img
 
         r = x.clone()
         t = self.time_mlp(time)
@@ -545,10 +541,12 @@ class Unet(nn.Module):
 
         h = []
 
-        for block1, block2, attn, downsample in self.downs:
+        for ind, (block1, block2, attn, downsample) in enumerate(self.downs):
             x = block1(x, t)
+            x = self.stage_injectors[ind](x, c_vec)  
             h.append(x)
             x = block2(x, t)
+            x = self.stage_injectors[ind](x, c_vec) 
             x = attn(x)
             h.append(x)
             x = downsample(x)
@@ -557,16 +555,19 @@ class Unet(nn.Module):
         x = self.mid_block1(x, t)
         x = self.mid_attn(x)
         x = self.mid_block2(x, t)
+        x = self.mid_injector(x, c_vec)
 
      
 
-        for block1, block2, attn, upsample in self.ups:
+        up_offset = len(self.downs)
+        for ind, (block1, block2, attn, upsample) in enumerate(self.ups):
             x = torch.cat((x, h.pop()), dim=1)
-            x = block1(x, t)
-     
+            x = block1(x, None)
+            x = self.stage_injectors[up_offset+ind](x, c_vec)
+
             x = torch.cat((x, h.pop()), dim=1)
-            x = block2(x, t)
-           
+            x = block2(x, None)
+            x = self.stage_injectors[up_offset+ind](x, c_vec)
             x = attn(x)
 
             x = upsample(x)

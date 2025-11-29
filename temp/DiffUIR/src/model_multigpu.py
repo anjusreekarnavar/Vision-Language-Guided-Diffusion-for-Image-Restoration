@@ -1188,12 +1188,11 @@ class Trainer(object):
 
         self.accelerator = Accelerator(
             split_batches=split_batches,
-            mixed_precision='fp16' if fp16 else 'no',
-            kwargs_handlers=[DistributedDataParallelKwargs(find_unused_parameters=True)]
+            mixed_precision='fp16' if fp16 else 'no'
         )
         self.sub_dir = sub_dir
         self.best_psnr=-1
-        self.accelerator.native_amp = amp
+        #self.accelerator.native_amp = amp
         self.num_unet = num_unet
         self.model = diffusion_model
         self.best_val_loss = float('inf') 
@@ -1214,31 +1213,32 @@ class Trainer(object):
 
         if self.condition:
             if opts.phase == "train":
-                self.dl_fog = cycle(self.accelerator.prepare(DataLoader(dataset[0], batch_size=4, shuffle=True, pin_memory=True, num_workers=1)))
-                self.dl_light = cycle(self.accelerator.prepare(DataLoader(dataset[1], batch_size=4, shuffle=True, pin_memory=True, num_workers=1)))
-                self.dl_rain = cycle(self.accelerator.prepare(DataLoader(dataset[2], batch_size=4, shuffle=True, pin_memory=True, num_workers=1)))
-                self.dl_snow = cycle(self.accelerator.prepare(DataLoader(dataset[3], batch_size=4, shuffle=True, pin_memory=True, num_workers=1)))
+                self.dl_fog = cycle(self.accelerator.prepare(DataLoader(dataset[0], batch_size=4, shuffle=True, pin_memory=True, num_workers=4)))
+                self.dl_light = cycle(self.accelerator.prepare(DataLoader(dataset[1], batch_size=4, shuffle=True, pin_memory=True, num_workers=2)))
+                self.dl_rain = cycle(self.accelerator.prepare(DataLoader(dataset[2], batch_size=4, shuffle=True, pin_memory=True, num_workers=2)))
+                self.dl_snow = cycle(self.accelerator.prepare(DataLoader(dataset[3], batch_size=4, shuffle=True, pin_memory=True, num_workers=2)))
                 self.dl_blur = cycle(self.accelerator.prepare(DataLoader(dataset[4], batch_size=4, shuffle=True, pin_memory=True, num_workers=1)))
-                self.dl_mixed = cycle(self.accelerator.prepare(DataLoader(dataset[5], batch_size=4, shuffle=True, pin_memory=True, num_workers=1)))
-                self.val_dl_light = self.accelerator.prepare(DataLoader(dataset_val[0], batch_size=4, shuffle=False, pin_memory=True, num_workers=1))
-                self.val_dl_haze = self.accelerator.prepare(DataLoader(dataset_val[1], batch_size=4, shuffle=False, pin_memory=True, num_workers=1))
-                self.val_dl_rain = self.accelerator.prepare(DataLoader(dataset_val[2], batch_size=4, shuffle=False, pin_memory=True, num_workers=1))
-                self.val_dl_noise = self.accelerator.prepare(DataLoader(dataset_val[3], batch_size=4, shuffle=False, pin_memory=True, num_workers=1))
-                self.val_dl_blur = self.accelerator.prepare(DataLoader(dataset_val[4], batch_size=4, shuffle=False, pin_memory=True, num_workers=1))
-                self.val_dl_mixed = self.accelerator.prepare(DataLoader(dataset_val[5], batch_size=4, shuffle=False, pin_memory=True, num_workers=1))      
+                self.dl_mixed = cycle(self.accelerator.prepare(DataLoader(dataset[5], batch_size=4, shuffle=True, pin_memory=True, num_workers=2)))
+                self.val_dl_light = self.accelerator.prepare(DataLoader(dataset_val[0], batch_size=4, shuffle=False, pin_memory=True, num_workers=0))
+                self.val_dl_haze = self.accelerator.prepare(DataLoader(dataset_val[1], batch_size=4, shuffle=False, pin_memory=True, num_workers=0))
+                self.val_dl_rain = self.accelerator.prepare(DataLoader(dataset_val[2], batch_size=4, shuffle=False, pin_memory=True, num_workers=0))
+                self.val_dl_noise = self.accelerator.prepare(DataLoader(dataset_val[3], batch_size=4, shuffle=False, pin_memory=True, num_workers=0))
+                self.val_dl_blur = self.accelerator.prepare(DataLoader(dataset_val[4], batch_size=4, shuffle=False, pin_memory=True, num_workers=0))
+                self.val_dl_mixed = self.accelerator.prepare(DataLoader(dataset_val[5], batch_size=4, shuffle=False, pin_memory=True, num_workers=0))      
             
             else:
                 self.sample_dataset = dataset
                 
 
         # optimizer
+        self.set_results_folder(results_folder)
         self.opt0 = Adam(diffusion_model.parameters(), lr=train_lr, betas=adam_betas)
 
         if self.accelerator.is_main_process:
             self.ema = EMA(diffusion_model, beta=ema_decay,
                            update_every=ema_update_every)
 
-            self.set_results_folder(results_folder)
+            
 
         # step counter state
         self.step = 0
@@ -1272,7 +1272,9 @@ class Trainer(object):
             
             self.opt0.load_state_dict(data['opt0'])
             self.opt0.param_groups[0]['capturable'] = True
-            self.ema.load_state_dict(data['ema'])
+            if self.accelerator.is_main_process:
+                self.ema.load_state_dict(data['ema'])
+            #self.ema.load_state_dict(data['ema'])
 
             if exists(self.accelerator.scaler) and exists(data['scaler']):
                 self.accelerator.scaler.load_state_dict(data['scaler'])
@@ -1338,55 +1340,77 @@ class Trainer(object):
                     self.ema.to(self.device)
                     self.ema.update()
 
-                    if self.step % (self.save_and_sample_every * 5) == 0:
-                        self.ema.ema_model.eval()
-                        print("Validation started....")
-                        val_dataloaders = [
+                if self.step % (self.save_and_sample_every * 20) == 0:
+                    accelerator.wait_for_everyone()
+                    if accelerator.is_main_process:
+                        try:
+                            self.ema.ema_model.eval()
+                            print("Validation started....")
+                            val_dataloaders = [
                             self.val_dl_light,
                             self.val_dl_haze,
                             self.val_dl_rain,
                             self.val_dl_noise,
                             self.val_dl_blur,
                             self.val_dl_mixed
-                        ]
-                        val_loss=0
-                        val_psnr=0
-                        val_ssim=0
-                        count=0
-                        self.model.eval()
-                        with torch.no_grad():
-                            for loader in val_dataloaders:
-                               for items in loader:
-                                    x_input=items["adap"].to(self.device)
-                                    gt=items["gt"].to(self.device)
+                            ]
+                            val_loss=0
+                            val_psnr=0
+                            val_ssim=0
+                            count=0
+                            self.model.eval()
+                  
+                            with torch.no_grad():
+                                for loader in val_dataloaders:
+                                    for items in loader:
+                                        x_input=items["adap"].to(self.device)
+                                        gt=items["gt"].to(self.device)
 
-                                    loss_val=self.model([gt, x_input, items["A_paths"]])
-                                    val_loss+=sum([l.item() for l in loss_val])/len(loss_val)
-                                    all_images=self.ema.ema_model.sample(x_input,batch_size=1,last=True,task=items["A_paths"][0])
-                                    sr_img = tensor2img(all_images[-1], rgb2bgr=True)
-                                    gt_img = tensor2img(gt, rgb2bgr=True)
+                                        loss_val=self.model([gt, x_input, items["A_paths"]])
+                                        val_loss+=sum([l.item() for l in loss_val])/len(loss_val)
+                                  
+                                        all_images=self.ema.ema_model.sample(x_input,batch_size=1,last=True,task=items["A_paths"][0])
+                                       
+                                        torch.cuda.synchronize(self.device)
+                                        sr_img = tensor2img(all_images[-1], rgb2bgr=True)
+                                        gt_img = tensor2img(gt, rgb2bgr=True)
 
-                                    val_psnr+=metric_module.calculate_psnr(sr_img, gt_img, crop_border=0, test_y_channel=True)
-                                    val_ssim+=metric_module.calculate_ssim(sr_img, gt_img, crop_border=0, test_y_channel=True)
-                                    count+=1
+                                        val_psnr+=metric_module.calculate_psnr(sr_img, gt_img, crop_border=0, test_y_channel=True)
+                                        val_ssim+=metric_module.calculate_ssim(sr_img, gt_img, crop_border=0, test_y_channel=True)
+                                        count+=1
                                     
-                        val_loss=val_loss/count
-                        val_psnr=val_psnr/count
-                        val_ssim=val_ssim/count
-                        print(f"[Step {self.step}] Val Loss: {val_loss:.4f}, PSNR: {val_psnr:.4f}, SSIM: {val_ssim:.4f}")
-                        if val_psnr > self.best_psnr:
-                            self.best_psnr = val_psnr
-                            self.save(f"best-psnr-{self.step}")
-                        if val_loss<self.best_val_loss:
-                            self.patience_counter=0
+                            val_loss=val_loss/count
+                            val_psnr=val_psnr/count
+                            val_ssim=val_ssim/count
+                            print(f"[Step {self.step}] Val Loss: {val_loss:.4f}, PSNR: {val_psnr:.4f}, SSIM: {val_ssim:.4f}")
+                            if val_psnr > self.best_psnr:
+                                self.best_psnr = val_psnr
+                                self.save(f"best-psnr-{self.step}")
+                            if val_loss<self.best_val_loss:
+                                self.patience_counter=0
                             
-                        else:
-                            self.patience_counter+=1
-                        self.model.train() 
-                        if self.patience_counter>=self.patience:
-                            accelerator.print(f"Early stopping at step {self.step}: Validation Loss did not improve for {self.patience} consecutive checks.")
-                            self.save(f"best-loss-{self.step}") 
-                            break
+                            else:
+                                self.patience_counter+=1
+                            self.model.train() 
+                            if self.patience_counter >= self.patience:
+                                accelerator.print(f"Early stopping at step {self.step}: Validation Loss did not improve for {self.patience} checks.")
+                            # main process saves best-loss checkpoint
+                                if accelerator.is_main_process:
+                                    self.save(f"best-loss-{self.step}")
+                                    accelerator.wait_for_everyone()
+                                    return
+
+                        except Exception as e:
+            # make sure we surface the exception and don't let a silent crash kill other ranks
+                            print(f" Validation failed at step {self.step}: {e}")
+                            accelerator.wait_for_everyone()
+                            continue 
+            # let other ranks know something went wrong (they will also get exceptions if necessary)
+                    accelerator.wait_for_everyone()
+                            
+                            # ensure all processes reach this barrier and then return to end training cleanly
+                                
+                if accelerator.is_main_process:    
                     if self.step != 0 and self.step % (self.save_and_sample_every*10) == 0:
                         milestone = self.step // self.save_and_sample_every
                         self.save(milestone)

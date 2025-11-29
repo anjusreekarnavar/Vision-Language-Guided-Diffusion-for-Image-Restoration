@@ -4,7 +4,7 @@ import sys
 import argparse
 from data import create_dataset
 from data.universal_dataset import AlignedDataset_all
-from src.model2 import (ResidualDiffusion,Trainer, Unet, UnetRes,set_seed)
+from src.model3 import (ResidualDiffusion,Trainer, Unet, UnetRes,set_seed)
 import warnings
 warnings.filterwarnings("ignore", category=FutureWarning)
 def parsr_args():
@@ -41,7 +41,7 @@ image_size = 256
 
 opt = parsr_args()
 
-results_folder = "/scratch3/ven073/term2/DiffUIR/finetune/diffuir_mixed64_concat"
+results_folder = "/scratch3/ven073/term2/DiffUIR/finetune/diffuir_mixed_orginal"
 
 dataset = AlignedDataset_all(opt, image_size, augment_flip=False, equalizeHist=True, crop_patch=False, generation=False, task='mixed6')
 num_unet = 1
@@ -98,6 +98,6 @@ if not trainer.accelerator.is_local_main_process:
     pass
 else:
     
-    trainer.load(40)
+    trainer.load(10)
     trainer.set_results_folder('./result')
     trainer.test(last=True)

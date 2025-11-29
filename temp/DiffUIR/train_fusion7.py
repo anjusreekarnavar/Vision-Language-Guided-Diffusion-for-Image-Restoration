@@ -40,7 +40,7 @@ image_size = 256
 condition = True
 opt = parsr_args()
 
-results_folder = "/scratch3/ven073/term2/DiffUIR/finetune/diffuir_fusion7"
+results_folder = "/scratch3/ven073/term2/DiffUIR/finetune/diffuir_fusion7_new"
 
 
 dataset_haze = AlignedDataset_all(opt, image_size, augment_flip=True, equalizeHist=True, crop_patch=True, generation=False, task='haze')
@@ -107,5 +107,5 @@ trainer = Trainer(
 )
 
 # train
-trainer.load(90)
+#trainer.load(90)
 trainer.train()

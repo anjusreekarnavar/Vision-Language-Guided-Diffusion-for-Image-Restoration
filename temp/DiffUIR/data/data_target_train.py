@@ -38,33 +38,33 @@ class AlignedDataset_all(BaseDataset):
             self.dir_Asnow = os.path.join(opt.dataroot, 'noisetrain/train/input/')
             self.dir_Bsnow = os.path.join(opt.dataroot, 'noisetrain/train/target/')
             self.noise_embed=os.path.join(opt.dataroot, 'train_embeddings/noise')
-            self.noise_targetembed=os.path.join('/scratch3/ven073/term1_inputs/datanew/target_embedding/train', 'noise')  
+            self.noise_targetembed=os.path.join(opt.dataroot, 'target_embedding/train/noise')   
 
 
             self.dir_Arain = os.path.join(opt.dataroot, 'rain-train/' + opt.phase + '/input')
             self.dir_Brain = os.path.join(opt.dataroot, 'rain-train/' + opt.phase + '/target')
             self.rain_embed=os.path.join(opt.dataroot, 'train_embeddings/rain2')
-            self.rain_targetembed=os.path.join('/scratch3/ven073/term1_inputs/datanew/target_embedding/train', 'rain') 
+            self.rain_targetembed=os.path.join(opt.dataroot, 'target_embedding/train/rain') 
 
             self.dir_Ablur = os.path.join(opt.dataroot, 'GoPro/' + opt.phase + '/input')
             self.dir_Bblur = os.path.join(opt.dataroot, 'GoPro/' + opt.phase + '/target')
             self.blur_embed=os.path.join(opt.dataroot, 'train_embeddings/blur2')
-            self.blur_targetembed=os.path.join('/scratch3/ven073/term1_inputs/datanew/target_embedding/train', 'blur') 
+            self.blur_targetembed=os.path.join(opt.dataroot, 'target_embedding/train/blur') 
 
             self.dir_Alol = os.path.join(opt.dataroot, 'supertrain/train/input/')
             self.dir_Blol = os.path.join(opt.dataroot, 'noisetrain/train/target/')
             self.resc_embed=os.path.join(opt.dataroot, 'train_embeddings/resolution')
-            self.resc_targetembed=os.path.join('/scratch3/ven073/term1_inputs/datanew/target_embedding/train', 'noise')  
+            self.resc_targetembed=os.path.join(opt.dataroot, 'target_embedding/train/noise') 
 
             self.dir_Afog = os.path.join(opt.dataroot, 'RESIDE6k/' + opt.phase + '/hazy')
             self.dir_Bfog = os.path.join(opt.dataroot, 'RESIDE6k/' + opt.phase + '/GT')
             self.haze_embed=os.path.join(opt.dataroot, 'train_embeddings/haze2')
-            self.haze_targetembed=os.path.join('/scratch3/ven073/term1_inputs/datanew/target_embedding/train', 'haze') 
+            self.haze_targetembed=os.path.join(opt.dataroot, 'target_embedding/train/haze') 
 
             self.dir_Amixed = os.path.join(opt.dataroot, 'mixed_data_term2/train/input')
-            self.dir_Bmixed = os.path.join(opt.dataroot, 'noisetrain/train/target')
+            self.dir_Bmixed = os.path.join(opt.dataroot, 'noisetrain/train/target/')
             self.mixed_embed=os.path.join(opt.dataroot, 'train_embeddings/mixed')
-            self.mixed_targetembed=os.path.join('/scratch3/ven073/term1_inputs/datanew/target_embedding/train', 'noise')   
+            self.mixed_targetembed=os.path.join(opt.dataroot, 'target_embedding/train/noise')   
 #
 
            
@@ -72,7 +72,10 @@ class AlignedDataset_all(BaseDataset):
             self.dir_A = os.path.join(opt.dataroot, 'haze/input') #Snow100K-S Snow100K-L
             self.dir_B = os.path.join(opt.dataroot, 'haze/target')
             self.embed=os.path.join(opt.dataroot, 'embedding/haze2')
-            self.embedtarget=os.path.join('/scratch3/ven073/term1_inputs/datanew/target_embedding', 'test/haze')
+            self.embed_target=os.path.join('/scratch3/ven073/term1_inputs/datanew', 'target_embedding/test/haze')      
+          #self.dir_A = os.path.join(opt.dataroot, 'Haze4K-V/test/input') #Snow100K-S Snow100K-L
+          #self.dir_B = os.path.join(opt.dataroot, 'Haze4K-V/test/target')
+          #self.embed=os.path.join(opt.dataroot, 'embeddings/haze2')
             #self.dir_A = os.path.join(opt.dataroot, 'noise/test/input') #Snow100K-S Snow100K-L
             #self.dir_B = os.path.join(opt.dataroot, 'HIDE/test/target')
             #self.embed=os.path.join(opt.dataroot, 'embeddings/blur')
@@ -133,7 +136,8 @@ class AlignedDataset_all(BaseDataset):
             self.A_paths = sorted(make_dataset(self.dir_A, opt.max_dataset_size))
             self.B_paths = sorted(make_dataset(self.dir_B, opt.max_dataset_size))
             self.A_embed = make_embed_dataset(self.embed, self.A_paths, opt.max_dataset_size)
-            self.A_embedtarget = make_embed_dataset(self.embedtarget, self.A_paths, opt.max_dataset_size)
+            self.A_embedtarget = make_embed_dataset(self.embed_target, self.A_paths, opt.max_dataset_size)  
+    
 
         self.A_size = len(self.A_paths)  # get the size of dataset A
         print(self.A_size)

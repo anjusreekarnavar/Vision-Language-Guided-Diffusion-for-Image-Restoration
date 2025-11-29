@@ -36,36 +36,36 @@ class AlignedDataset_val(BaseDataset):
         
         if opt.phase == 'train':
 
-            self.dir_Asnow = os.path.join(opt.dataroot2, 'noise')
+            self.dir_Asnow = os.path.join(opt.dataroot2, 'noise/')
             self.dir_Bsnow = os.path.join(opt.dataroot2, 'target')
             self.noise_embed=os.path.join(opt.dataroot, 'val_embeddings/noise')
-            self.noise_targetembed=os.path.join('/scratch3/ven073/term1_inputs/datanew/target_embedding/val', 'noise')
+            self.noise_targetembed=os.path.join(opt.dataroot, 'target_embedding/val/noise') 
 
 
             self.dir_Arain = os.path.join(opt.dataroot2, 'rain/input')
             self.dir_Brain = os.path.join(opt.dataroot2, 'rain/target')
             self.rain_embed=os.path.join(opt.dataroot, 'val_embeddings/rain2')
-            self.rain_targetembed=os.path.join('/scratch3/ven073/term1_inputs/datanew/target_embedding/val', 'rain')
+            self.rain_targetembed=os.path.join(opt.dataroot, 'target_embedding/val/rain') 
 
             self.dir_Ablur = os.path.join(opt.dataroot2, 'blur/input')
             self.dir_Bblur = os.path.join(opt.dataroot2, 'blur/target')
             self.blur_embed=os.path.join(opt.dataroot, 'val_embeddings/blur2')
-            self.blur_targetembed=os.path.join('/scratch3/ven073/term1_inputs/datanew/target_embedding/val', 'blur')
+            self.blur_targetembed=os.path.join(opt.dataroot, 'target_embedding/val/blur') 
 
             self.dir_Alol = os.path.join(opt.dataroot2,'resolution')
             self.dir_Blol = os.path.join(opt.dataroot2,'target')
             self.resc_embed=os.path.join(opt.dataroot, 'val_embeddings/resolution')
-            self.resc_targetembed=os.path.join('/scratch3/ven073/term1_inputs/datanew/target_embedding/val', 'noise')
+            self.resc_targetembed=os.path.join(opt.dataroot, 'target_embedding/val/noise') 
 
             self.dir_Afog = os.path.join(opt.dataroot2, 'haze/input')
             self.dir_Bfog = os.path.join(opt.dataroot2, 'haze/target')
             self.haze_embed=os.path.join(opt.dataroot, 'val_embeddings/haze2')
-            self.haze_targetembed=os.path.join('/scratch3/ven073/term1_inputs/datanew/target_embedding/val', 'haze')
+            self.haze_targetembed=os.path.join(opt.dataroot, 'target_embedding/val/haze') 
 
             self.dir_Amixed = os.path.join(opt.dataroot2, 'mixed')
             self.dir_Bmixed = os.path.join(opt.dataroot2,'target')
             self.mixed_embed=os.path.join(opt.dataroot, 'val_embeddings/mixed')
-            self.mixed_targetembed=os.path.join('/scratch3/ven073/term1_inputs/datanew/target_embedding/val', 'noise')
+            self.mixed_targetembed=os.path.join(opt.dataroot, 'target_embedding/val/noise') 
 
 
            
@@ -212,7 +212,7 @@ class AlignedDataset_val(BaseDataset):
                 'A_paths': A_path, 
                 'B_paths': B_path,
                 'embed': embed.contiguous(),
-                 'embed_target': embed_target.contiguous()
+                'embed_target': embed_target.contiguous()
                 }
 
     def __len__(self):

@@ -277,7 +277,6 @@ class Block(nn.Module):
         return x
 
 
-
 class ResnetBlock(nn.Module):
     def __init__(self, dim, dim_out, *, time_emb_dim=None, groups=8):
         super().__init__()
@@ -285,26 +284,30 @@ class ResnetBlock(nn.Module):
             nn.SiLU(),
             nn.Linear(time_emb_dim, dim_out * 2)
         ) if exists(time_emb_dim) else None
-
         self.block1 = Block(dim, dim_out, groups=groups)
         self.block2 = Block(dim_out, dim_out, groups=groups)
-        self.res_conv = nn.Conv2d(
-            dim, dim_out, 1) if dim != dim_out else nn.Identity()
+        self.res_conv = nn.Conv2d(dim, dim_out, 1) if dim != dim_out else nn.Identity()
 
-    def forward(self, x, time_emb=None):
-
-        scale_shift = None
+    def forward(self, x, time_emb=None, scale_shift=None):
         if exists(self.mlp) and exists(time_emb):
             time_emb = self.mlp(time_emb)
             time_emb = rearrange(time_emb, 'b c -> b c 1 1')
-            scale_shift = time_emb.chunk(2, dim=1)
+            scale_shift_time = time_emb.chunk(2, dim=1)
+        else:
+            scale_shift_time = None
 
-        h = self.block1(x, scale_shift=scale_shift)
+        # Combine conditioning (scale_shift) with time embedding if both exist
+        combined_scale_shift = None
+        if exists(scale_shift) and exists(scale_shift_time):
+            combined_scale_shift = (scale_shift[0] + scale_shift_time[0], scale_shift[1] + scale_shift_time[1])
+        elif exists(scale_shift):
+            combined_scale_shift = scale_shift
+        elif exists(scale_shift_time):
+            combined_scale_shift = scale_shift_time
 
+        h = self.block1(x, scale_shift=combined_scale_shift)
         h = self.block2(h)
-
         return h + self.res_conv(x)
-
 
 
 class LinearAttention(nn.Module):
@@ -339,6 +342,23 @@ class LinearAttention(nn.Module):
                         h=self.heads, x=h, y=w)
         return self.to_out(out)
 
+class SequenceToSpatial(nn.Module):
+    def __init__(self, seq_dim, out_channels, spatial_size=(16, 16)):
+        super().__init__()
+        self.spatial_h, self.spatial_w = spatial_size
+        self.num_tokens = self.spatial_h * self.spatial_w
+
+    def forward(self, seq):
+        B, N, D = seq.shape
+        if N > self.num_tokens:
+            seq = seq[:, :self.num_tokens, :]
+        elif N < self.num_tokens:
+            seq = F.interpolate(seq.transpose(1, 2), size=self.num_tokens, mode='linear', align_corners=False)
+            seq = seq.transpose(1, 2)
+        # No MLP here — just reshape
+        x = seq.transpose(1, 2).reshape(B, D, self.spatial_h, self.spatial_w)
+        return x
+
 
 class Attention(nn.Module):
     def __init__(self, dim, heads=4, dim_head=32):
@@ -369,66 +389,57 @@ class LLAVAEmbeddingProjector(nn.Module):
     def __init__(self, input_dim=4096, sequence_len=512, output_dim=256):
         super().__init__()
         self.token_proj = nn.Linear(input_dim, output_dim)
-        self.final_proj = nn.Sequential(
-            nn.SiLU(),
-            nn.Linear(output_dim, output_dim)
-        )
+        self.final_proj = nn.Sequential(nn.SiLU(), nn.Linear(output_dim, output_dim))
 
     def forward(self, llava_embedding):
         x = F.layer_norm(llava_embedding, llava_embedding.shape[1:])
         x = self.token_proj(x)
         v_global = x.mean(dim=1)
         v_final = self.final_proj(v_global)
-        return v_final  # (B, output_dim)
+        return v_final  # (B, 256)
 
-# -------------------------------
-# Feature-wise embedding injector
-# -------------------------------
+
 class FeatureModulator(nn.Module):
-    def __init__(self, feature_dim):
+    def __init__(self, feature_dim, embedding_dim=256):
         super().__init__()
-        self.proj_scale = nn.Linear(256, feature_dim)
-        self.proj_shift = nn.Linear(256, feature_dim)
+        self.proj_scale = nn.Linear(embedding_dim, feature_dim)
+        self.proj_shift = nn.Linear(embedding_dim, feature_dim)
         self.gate = nn.Parameter(torch.ones(1, feature_dim, 1, 1))
-        
-        # Initialize scale & shift to zero for neutral effect
-        nn.init.zeros_(self.proj_scale.weight)
-        nn.init.zeros_(self.proj_scale.bias)
-        nn.init.zeros_(self.proj_shift.weight)
-        nn.init.zeros_(self.proj_shift.bias)
 
-    def forward(self, x_in, c_vec=None):
-        if c_vec is None:
-            return x_in  # No modulation if embedding not provided
+    def forward(self, x_in, c_vec):
         scale = self.proj_scale(c_vec)[:, :, None, None]
         shift = self.proj_shift(c_vec)[:, :, None, None]
-        return x_in * (1 + scale) + shift + self.gate 
+        return x_in * (1 + scale) + shift + self.gate * 0  
 
 
 
-class Unet(nn.Module): 
-    def __init__(self, 
-                 dim, 
-                 init_dim=None, 
-                 out_dim=None, 
-                 dim_mults=(1, 2, 4, 8), 
-                 channels=3, 
-                 resnet_block_groups=8, 
-                 learned_variance=False, 
-                 learned_sinusoidal_cond=False, 
-                 random_fourier_features=False, 
-                 learned_sinusoidal_dim=16,
-                 condition=False):
+class Unet(nn.Module):
+    def __init__(
+        self,
+        dim,
+        init_dim=None,
+        out_dim=None,
+        dim_mults=(1, 2, 4, 8),
+        channels=3,
+        resnet_block_groups=8,
+        learned_variance=False,
+        learned_sinusoidal_cond=False,
+        random_fourier_features=False,
+        learned_sinusoidal_dim=16,
+        condition=False,
+    ):
         super().__init__()
 
         self.channels = channels
         self.depth = len(dim_mults)
         input_channels = channels + channels * (1 if condition else 0)
+    
         init_dim = default(init_dim, dim)
         self.init_conv = nn.Conv2d(input_channels, init_dim, 7, padding=3)
 
         dims = [init_dim, *map(lambda m: dim * m, dim_mults)]
         in_out = list(zip(dims[:-1], dims[1:]))
+        block_klass = partial(ResnetBlock, groups=resnet_block_groups)
 
         # Time embedding
         time_dim = dim * 4
@@ -445,58 +456,54 @@ class Unet(nn.Module):
             nn.GELU(),
             nn.Linear(time_dim, time_dim)
         )
+        # NEW: Initialize the projector inside the UNet
+        self.llava_projector = LLAVAEmbeddingProjector(
+            input_dim=4096, 
+            sequence_len=512, 
+            output_dim=256
+        )
 
-        # LLAVA projector
-        self.llava_projector = LLAVAEmbeddingProjector(input_dim=4096, output_dim=256)
-
-        # -----------------
-        # ResNet blocks
-        # -----------------
-        block_klass = partial(ResnetBlock, groups=resnet_block_groups, time_emb_dim=time_dim)
-
-        # Downsampling
+      
+        # UNet downsampling blocks
         self.downs = nn.ModuleList([])
+        self.ups = nn.ModuleList([])
+        
         for ind, (dim_in, dim_out) in enumerate(in_out):
-            is_last = ind >= len(in_out) - 1
+            is_last = ind >= (len(in_out) - 1)
             self.downs.append(nn.ModuleList([
-                block_klass(dim_in, dim_in),
-                block_klass(dim_in, dim_in),
+                block_klass(dim_in, dim_in, time_emb_dim=time_dim),
+                block_klass(dim_in, dim_in, time_emb_dim=time_dim),
                 Residual(PreNorm(dim_in, LinearAttention(dim_in))),
                 Downsample(dim_in, dim_out) if not is_last else nn.Conv2d(dim_in, dim_out, 3, padding=1)
             ]))
-
-        # Mid blocks
+           
         mid_dim = dims[-1]
-        self.mid_block1 = block_klass(mid_dim, mid_dim)
+        self.mid_block1 = block_klass(mid_dim, mid_dim, time_emb_dim=time_dim)
         self.mid_attn = Residual(PreNorm(mid_dim, Attention(mid_dim)))
-        self.mid_block2 = block_klass(mid_dim, mid_dim)
+        self.mid_block2 = block_klass(mid_dim, mid_dim, time_emb_dim=time_dim)
+       
 
-        # Upsampling
-        self.ups = nn.ModuleList([])
         for ind, (dim_in, dim_out) in enumerate(reversed(in_out)):
-            is_last = ind == len(in_out)-1
+            is_last = ind == (len(in_out) - 1)
             self.ups.append(nn.ModuleList([
-                block_klass(dim_out + dim_in, dim_out),
-                block_klass(dim_out + dim_in, dim_out),
+                block_klass(dim_out + dim_in, dim_out, time_emb_dim=time_dim),
+                block_klass(dim_out + dim_in, dim_out, time_emb_dim=time_dim),
                 Residual(PreNorm(dim_out, LinearAttention(dim_out))),
                 Upsample(dim_out, dim_in) if not is_last else nn.Conv2d(dim_out, dim_in, 3, padding=1)
             ]))
-
-        # -----------------
-        # Feature injectors (new, won't break checkpoint)
-        # -----------------
+           
         self.stage_injectors = nn.ModuleList()
         for dim_in, dim_out in in_out:
             self.stage_injectors.append(FeatureModulator(dim_in))  # down blocks
-        self.mid_injector = FeatureModulator(mid_dim)
+        self.mid_injector = FeatureModulator(dims[-1])             # mid
         for dim_in, dim_out in reversed(in_out):
-            self.stage_injectors.append(FeatureModulator(dim_out))  # up blocks
-
-        # Final conv
+            self.stage_injectors.append(FeatureModulator(dim_out))
         default_out_dim = channels * (1 if not learned_variance else 2)
         self.out_dim = default(out_dim, default_out_dim)
-        self.final_res_block = block_klass(dim*2, dim)
+
+        self.final_res_block = block_klass(dim * 2, dim, time_emb_dim=time_dim)
         self.final_conv = nn.Conv2d(dim, self.out_dim, 1)
+
     def check_image_size(self, x, h, w):
         s = int(math.pow(2, self.depth))
         mod_pad_h = (s - h % s) % s
@@ -505,66 +512,62 @@ class Unet(nn.Module):
         return x
 
     def forward(self, x, time, embedding=None):
+
+      
         H, W = x.shape[2:]
         x = self.check_image_size(x, H, W)
+        B,C,_,_=x.shape
     
-        B, C, _, _ = x.shape
-
-    # Project embedding only if provided
-        c_vec = None
-        if embedding is not None:
-            c_vec = self.llava_projector(embedding)
-
+        c_vec = self.llava_projector(embedding)
+            
         x_img = self.init_conv(x)
         x_img = self.stage_injectors[0](x_img, c_vec)
-
         x = x_img
+    
         r = x.clone()
         t = self.time_mlp(time)
 
+
         h = []
-    # Downsampling
+
         for ind, (block1, block2, attn, downsample) in enumerate(self.downs):
             x = block1(x, t)
-            x = self.stage_injectors[ind](x, c_vec)
+            x = self.stage_injectors[ind](x, c_vec)  
             h.append(x)
-
             x = block2(x, t)
-            x = self.stage_injectors[ind](x, c_vec)
+            x = self.stage_injectors[ind](x, c_vec) 
             x = attn(x)
             h.append(x)
-
             x = downsample(x)
+          
 
-    # Mid block
         x = self.mid_block1(x, t)
         x = self.mid_injector(x, c_vec)
         x = self.mid_attn(x)
         x = self.mid_block2(x, t)
         x = self.mid_injector(x, c_vec)
 
-    # Upsampling
+     
+
         up_offset = len(self.downs)
         for ind, (block1, block2, attn, upsample) in enumerate(self.ups):
             x = torch.cat((x, h.pop()), dim=1)
-            x = block1(x, t)
+            x = block1(x, None)
             x = self.stage_injectors[up_offset+ind](x, c_vec)
 
             x = torch.cat((x, h.pop()), dim=1)
-            x = block2(x, t)
+            x = block2(x, None)
             x = self.stage_injectors[up_offset+ind](x, c_vec)
             x = attn(x)
 
             x = upsample(x)
 
         x = torch.cat((x, r), dim=1)
-        x = self.final_res_block(x, None)
+
+        x = self.final_res_block(x, t)
         x = self.final_conv(x)
         x = x[..., :H, :W].contiguous()
         return x
-
-
-
 
 class UnetRes(nn.Module):
     def __init__(
@@ -1278,7 +1281,7 @@ class Trainer(object):
                 self.dl_light = cycle(self.accelerator.prepare(DataLoader(dataset[1], batch_size=8, shuffle=True, pin_memory=True, num_workers=4)))
                 self.dl_rain = cycle(self.accelerator.prepare(DataLoader(dataset[2], batch_size=4, shuffle=True, pin_memory=True, num_workers=2)))
                 self.dl_snow = cycle(self.accelerator.prepare(DataLoader(dataset[3], batch_size=4, shuffle=True, pin_memory=True, num_workers=2)))
-                self.dl_blur = cycle(self.accelerator.prepare(DataLoader(dataset[4], batch_size=1, shuffle=True, pin_memory=True, num_workers=2)))
+                self.dl_blur = cycle(self.accelerator.prepare(DataLoader(dataset[4], batch_size=1, shuffle=True, pin_memory=True, num_workers=1)))
                 self.dl_mixed = cycle(self.accelerator.prepare(DataLoader(dataset[5], batch_size=4, shuffle=True, pin_memory=True, num_workers=4)))
                 self.val_dl_light = self.accelerator.prepare(DataLoader(dataset_val[0], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
                 self.val_dl_haze = self.accelerator.prepare(DataLoader(dataset_val[1], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))

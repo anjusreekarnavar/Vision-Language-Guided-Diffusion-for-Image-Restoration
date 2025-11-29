@@ -35,7 +35,7 @@ class AlignedDataset_val(BaseDataset):
         
         
         if opt.phase == 'train':
-            self.dir_Asnow = os.path.join(opt.dataroot2, 'noise')
+            self.dir_Asnow = os.path.join(opt.dataroot2, 'noise/')
             self.dir_Bsnow = os.path.join(opt.dataroot2, 'target')
             self.noise_embed=os.path.join(opt.dataroot, 'val_embeddings/noise')
 

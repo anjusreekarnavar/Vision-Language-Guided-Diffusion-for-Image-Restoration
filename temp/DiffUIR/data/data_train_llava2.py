@@ -56,18 +56,18 @@ class AlignedDataset_all(BaseDataset):
             self.haze_embed=os.path.join(opt.dataroot, 'train_embeddings/haze2')
 
             self.dir_Amixed = os.path.join(opt.dataroot, 'mixed_data_term2/train/input')
-            self.dir_Bmixed = os.path.join(opt.dataroot, 'noisetrain/train/target')
+            self.dir_Bmixed = os.path.join(opt.dataroot, 'noisetrain/train/target/')
             self.mixed_embed=os.path.join(opt.dataroot, 'train_embeddings/mixed')
 
 
            
         else:
-          self.dir_A = os.path.join(opt.dataroot, 'haze/input') #Snow100K-S Snow100K-L
-          self.dir_B = os.path.join(opt.dataroot, 'haze/target')
-          self.embed=os.path.join(opt.dataroot, 'embedding/haze2')
-          #self.dir_A = os.path.join(opt.dataroot, 'Haze4K-V/test/input') #Snow100K-S Snow100K-L
-          #self.dir_B = os.path.join(opt.dataroot, 'Haze4K-V/test/target')
-          #self.embed=os.path.join(opt.dataroot, 'embeddings/haze2')
+            self.dir_A = os.path.join(opt.dataroot, 'haze/input') #Snow100K-S Snow100K-L
+            self.dir_B = os.path.join(opt.dataroot, 'haze/target')
+            self.embed=os.path.join(opt.dataroot, 'embedding/haze2')
+            #self.dir_A = os.path.join(opt.dataroot, 'noise/test/input') #Snow100K-S Snow100K-L
+            #self.dir_B = os.path.join(opt.dataroot, 'HIDE/test/target')
+            #self.embed=os.path.join(opt.dataroot, 'embeddings/blur')
             
         
         #test

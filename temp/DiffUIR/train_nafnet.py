@@ -7,8 +7,6 @@ from data.data_train_llava2 import AlignedDataset_all
 from data.data_val_llava2 import AlignedDataset_val
 from src.model_nafnet import (ResidualDiffusion, Trainer, Unet, UnetRes, set_seed)
 import warnings
-import sys, os
-sys.path.append(os.path.join(os.path.dirname(__file__), 'NAFNet'))
 warnings.filterwarnings("ignore", category=FutureWarning)
 import sys, os
 sys.path.append(os.path.join(os.path.dirname(__file__), 'NAFNet'))
@@ -65,7 +63,7 @@ dataset_val = [dataset_lightval,dataset_hazeval,dataset_rainval, dataset_noiseva
 num_unet = 1
 objective = 'pred_res'
 test_res_or_noise = "res"
-train_num_steps = 300000
+train_num_steps = 600000
 train_batch_size = 21
 sum_scale = 0.01
 delta_end = 1.8e-3
@@ -111,5 +109,5 @@ trainer = Trainer(
 )
 
 # train
-trainer.load(130)
+#trainer.load(300)
 trainer.train()

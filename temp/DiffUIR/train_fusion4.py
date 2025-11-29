@@ -106,5 +106,5 @@ trainer = Trainer(
 )
 
 # train
-trainer.load(90)
+#trainer.load(90)
 trainer.train()

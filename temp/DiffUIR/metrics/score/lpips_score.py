@@ -139,7 +139,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
     director0='/home/ven073/anju/temp/DiffUIR/result/test'
-    director1='/scratch3/ven073/term1_inputs/datanew/test/haze/target'
+    director1='/scratch3/ven073/term1_inputs/datanew/test/noise/target'
     
     # Run the main calculation function
     compute_lpips_for_directories(director0, director1)

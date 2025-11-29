@@ -1,5 +1,5 @@
 import os
-os.environ['CUDA_VISIBLE_DEVICES'] = '0'
+#os.environ['CUDA_VISIBLE_DEVICES'] = '0'
 import sys
 import argparse
 from data import create_dataset
@@ -98,7 +98,7 @@ trainer = Trainer(
     train_num_steps=train_num_steps,         # total training steps
     gradient_accumulate_every=2,    # gradient accumulation steps
     ema_decay=0.995,                # exponential moving average decay
-    amp=False,                        # turn on mixed precision
+    amp=True,                        # turn on mixed precision
     convert_image_to="RGB",
     results_folder = results_folder,
     condition=condition,
@@ -107,5 +107,5 @@ trainer = Trainer(
 )
 
 # train
-#trainer.load(200)
+
 trainer.train()

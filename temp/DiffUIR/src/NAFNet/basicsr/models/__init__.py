@@ -6,7 +6,8 @@
 # ------------------------------------------------------------------------
 import importlib
 from os import path as osp
-
+import sys, os
+sys.path.append(os.path.abspath('NAFNet'))
 from basicsr.utils import get_root_logger, scandir
 
 # automatically scan and import model modules

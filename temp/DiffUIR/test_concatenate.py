@@ -3,8 +3,8 @@ os.environ['CUDA_VISIBLE_DEVICES'] = '0'
 import sys
 import argparse
 from data import create_dataset
-from data.data_target_train import AlignedDataset_all
-from src.model_concatenate3 import (ResidualDiffusion,Trainer, Unet, UnetRes,set_seed)
+from data.data_train_llava import AlignedDataset_all
+from src.model_concatenate_new3 import (ResidualDiffusion,Trainer,UnetRes,set_seed)
 import warnings
 warnings.filterwarnings("ignore", category=FutureWarning)
 def parsr_args():
@@ -42,7 +42,7 @@ image_size = 256
 
 opt = parsr_args()
 
-results_folder = "/scratch3/ven073/term2/DiffUIR/finetune/diffuir_concatenate3"
+results_folder = "/scratch3/ven073/term2/DiffUIR/finetune/diffuir_concatenate_new3"
 
 dataset = AlignedDataset_all(opt, image_size, augment_flip=False, equalizeHist=True, crop_patch=False, generation=False, task='mixed6')
 num_unet = 1
@@ -86,7 +86,7 @@ trainer = Trainer(
     train_num_steps=train_num_steps,         # total training steps
     gradient_accumulate_every=2,    # gradient accumulation steps
     ema_decay=0.995,                # exponential moving average decay
-    amp=False,                        # turn on mixed precision
+    amp=train_num_steps,                        # turn on mixed precision
     convert_image_to="RGB",
     results_folder = results_folder,
     condition=condition,
@@ -99,6 +99,6 @@ if not trainer.accelerator.is_local_main_process:
     pass
 else:
     
-    trainer.load(20)#best 28.45/0.9725
+    trainer.load(40)#best 28.45/0.9725
     trainer.set_results_folder('./result')
     trainer.test(last=True)

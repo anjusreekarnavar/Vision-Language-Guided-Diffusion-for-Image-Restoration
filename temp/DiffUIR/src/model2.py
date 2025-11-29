@@ -1156,6 +1156,7 @@ class ResidualDiffusion(nn.Module):
     #     # profile
     #     return self.sample(x_input_sample, batch_size=batches, last=last, task=file_)
 
+
 class Trainer(object):
     def __init__(
         self,
@@ -1194,15 +1195,14 @@ class Trainer(object):
         self.accelerator.native_amp = amp
         self.num_unet = num_unet
         self.model = diffusion_model
-        self.best_val_loss = float('inf') 
-        self.patience=10
-        self.patience_counter=0
 
         assert has_int_squareroot(
             num_samples), 'number of samples must have an integer square root'
         self.num_samples = num_samples
         self.save_and_sample_every = save_and_sample_every
-
+        self.best_val_loss = float('inf') 
+        self.patience=10
+        self.patience_counter=0
         self.batch_size = train_batch_size
         self.gradient_accumulate_every = gradient_accumulate_every
 
@@ -1214,21 +1214,20 @@ class Trainer(object):
             if opts.phase == "train":
                 self.dl_fog = cycle(self.accelerator.prepare(DataLoader(dataset[0], batch_size=4, shuffle=True, pin_memory=True, num_workers=4)))
                 self.dl_light = cycle(self.accelerator.prepare(DataLoader(dataset[1], batch_size=8, shuffle=True, pin_memory=True, num_workers=4)))
-                self.dl_rain = cycle(self.accelerator.prepare(DataLoader(dataset[2], batch_size=4, shuffle=True, pin_memory=True, num_workers=2)))
-                self.dl_snow = cycle(self.accelerator.prepare(DataLoader(dataset[3], batch_size=4, shuffle=True, pin_memory=True, num_workers=2)))
-                self.dl_blur = cycle(self.accelerator.prepare(DataLoader(dataset[4], batch_size=1, shuffle=True, pin_memory=True, num_workers=2)))
+                self.dl_rain = cycle(self.accelerator.prepare(DataLoader(dataset[2], batch_size=4, shuffle=True, pin_memory=True, num_workers=4)))
+                self.dl_snow = cycle(self.accelerator.prepare(DataLoader(dataset[3], batch_size=4, shuffle=True, pin_memory=True, num_workers=4)))
+                self.dl_blur = cycle(self.accelerator.prepare(DataLoader(dataset[4], batch_size=1, shuffle=True, pin_memory=True, num_workers=1)))
                 self.dl_mixed = cycle(self.accelerator.prepare(DataLoader(dataset[5], batch_size=4, shuffle=True, pin_memory=True, num_workers=4)))
                 self.val_dl_light = self.accelerator.prepare(DataLoader(dataset_val[0], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
                 self.val_dl_haze = self.accelerator.prepare(DataLoader(dataset_val[1], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
                 self.val_dl_rain = self.accelerator.prepare(DataLoader(dataset_val[2], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
                 self.val_dl_noise = self.accelerator.prepare(DataLoader(dataset_val[3], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
                 self.val_dl_blur = self.accelerator.prepare(DataLoader(dataset_val[4], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
-                self.val_dl_mixed = self.accelerator.prepare(DataLoader(dataset_val[5], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))        
-            
+                self.val_dl_mixed = self.accelerator.prepare(DataLoader(dataset_val[5], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))    
             else:
                 self.sample_dataset = dataset
                 
-
+        torch.cuda.empty_cache()
         # optimizer
         self.opt0 = Adam(diffusion_model.parameters(), lr=train_lr, betas=adam_betas)
 
@@ -1288,6 +1287,7 @@ class Trainer(object):
             while self.step < self.train_num_steps:
 
                 total_loss = [0]
+                torch.cuda.empty_cache()
                 
                 for _ in range(self.gradient_accumulate_every):
                     if self.condition:
@@ -1307,7 +1307,8 @@ class Trainer(object):
                         gt = data["gt"].to(self.device)
                         cond_input = data["adap"].to(self.device)
                         task = data["A_paths"]
-                        data = [gt, cond_input, task]
+                        embed=data["embed"].to(self.device)
+                        data = [gt, cond_input, task,embed]
                     else:
                         data = next(self.dl)
                         data = data[0] if isinstance(data, list) else data
@@ -1323,7 +1324,7 @@ class Trainer(object):
                         self.accelerator.backward(loss[i])
 
                 accelerator.clip_grad_norm_(self.model.parameters(), 1.0)
-
+                torch.cuda.empty_cache()
                 accelerator.wait_for_everyone()
 
                 self.opt0.step()
@@ -1336,7 +1337,7 @@ class Trainer(object):
                     self.ema.to(self.device)
                     self.ema.update()
 
-                    if self.step % (self.save_and_sample_every * 20) == 0:
+                    if self.step % (self.save_and_sample_every * 5) == 0:
                         self.ema.ema_model.eval()
                         val_dataloaders = [
                             self.val_dl_light,
@@ -1356,10 +1357,11 @@ class Trainer(object):
                                for items in loader:
                                     x_input=items["adap"].to(self.device)
                                     gt=items["gt"].to(self.device)
+                                    embed=items["embed"].to(self.device)
 
-                                    loss_val=self.model([gt, x_input, items["A_paths"]])
+                                    loss_val=self.model([gt, x_input, items["A_paths"],embed])
                                     val_loss+=sum([l.item() for l in loss_val])/len(loss_val)
-                                    all_images=self.ema.ema_model.sample(x_input,batch_size=1,last=True,task=items["A_paths"][0])
+                                    all_images=self.ema.ema_model.sample(x_input,batch_size=1,last=True,task=items["A_paths"][0],embedding=embed)
                                     sr_img = tensor2img(all_images[-1], rgb2bgr=True)
                                     gt_img = tensor2img(gt, rgb2bgr=True)
 
@@ -1384,6 +1386,7 @@ class Trainer(object):
                             accelerator.print(f"Early stopping at step {self.step}: Validation Loss did not improve for {self.patience} consecutive checks.")
                             self.save(f"best-loss-{self.step}") 
                             break
+
                     if self.step != 0 and self.step % (self.save_and_sample_every*10) == 0:
                         milestone = self.step // self.save_and_sample_every
                         self.save(milestone)
@@ -1437,9 +1440,10 @@ class Trainer(object):
                     data = items
                     x_input_sample = data["adap"].to(self.device)
                     gt = data["gt"].to(self.device)
+                    embed = data["embed"].to(self.device)
 
                     all_images_list = list(self.ema.ema_model.sample(
-                            x_input_sample, batch_size=batches, last=last, task=file_))
+                            x_input_sample, batch_size=batches, last=last, embedding=embed))
                 print(time.time()-start_time)
                 all_images_list = [all_images_list[-1]]
                 all_images = torch.cat(all_images_list, dim=0)

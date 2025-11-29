@@ -30,11 +30,9 @@ from thop import profile
 import copy
 import importlib
 from torchvision.utils import make_grid
-from torchinfo import summary
-
 import sys, os
 sys.path.append(os.path.join(os.path.dirname(__file__), 'NAFNet'))
-from basicsr.models.archs.NAFNet_arch import NAFNet
+from .NAFNet.basicsr.models.archs.NAFNet_arch import NAFNet
 
 
 ModelResPrediction = namedtuple(
@@ -186,9 +184,10 @@ class NAFNet_Combine(NAFNet):
         x = self.ending(x)
 
         weight = 1
-        
+        x = x * weight + inp
 
-        return x * weight
+        return x[:, :, :H, :W]
+
 
 class Residual(nn.Module):
     def __init__(self, fn):
@@ -812,13 +811,13 @@ class ResidualDiffusion(nn.Module):
         self.posterior_mean_coef3[0] = 1
         self.one_minus_alphas_cumsum[-1] = 1e-6
         self.NAFNet_refiner = NAFNet_Combine(
-                in_channel=3,   # concatenated input (x_input + model_recon)
-                out_channel=3,  # predict clean RGB
-                width=64,
-                enc_blk_nums=[2, 2, 4, 8],
-                middle_blk_num=12,
-                dec_blk_nums=[2, 2, 2, 2]
-            )
+    in_channel=3,   # concatenated input (x_input + model_recon)
+    out_channel=3,  # predict clean RGB
+    width=64,
+    enc_blk_nums=[2, 2, 4, 8],
+    middle_blk_num=12,
+    dec_blk_nums=[2, 2, 2, 2]
+)
 
 
     def init(self):
@@ -971,8 +970,10 @@ class ResidualDiffusion(nn.Module):
             pred_noise = self.predict_noise_from_res(x, t, x_input, pred_res)
             x_start = x_input - pred_res
             x_start = maybe_clip(x_start)
-            
-            x_start_refined = self.NAFNet_refiner(x_start)
+            combined = x_start
+            combined = combined - combined.mean(dim=(2,3), keepdim=True)
+            combined = combined / (combined.std(dim=(2,3), keepdim=True) + 1e-5)
+            x_start_refined = self.NAFNet_refiner(combined)
             x_start_refined = maybe_clip(x_start_refined)
             x_start = x_start_refined
 
@@ -1171,88 +1172,76 @@ class ResidualDiffusion(nn.Module):
 
     def p_losses(self, imgs, t, noise=None):
         if isinstance(imgs, list):  # Condition
-            x_input = 2 * imgs[1] - 1
-            x_start = 2 * imgs[0] - 1  #gt:imgs[0], cond:imgs[1]
+            x_input = 2 * imgs[1] - 1       # conditional input
+            x_start = 2 * imgs[0] - 1       # ground truth
             task = imgs[2][0]
-            embedding=imgs[3]
-
+            embedding = imgs[3]
 
         noise = default(noise, lambda: torch.randn_like(x_start))
-        x_res = x_input - x_start
+        x_res = x_input - x_start            # true residual
 
-        b, c, h, w = x_start.shape
-
-        # noise sample
+    # sample noisy input
         x = self.q_sample(x_start, x_res, x_input, t, noise=noise)
 
-        # predict and take gradient step
-        if not self.condition:
-            x_in = x
-        else:
-            x_in = torch.cat((x, x_input), dim=1)
+    # prepare model input
+        x_in = torch.cat((x, x_input), dim=1) if self.condition else x
+        model_out = self.model(
+        x_in,
+        [self.alphas_cumsum[t] * self.num_timesteps,
+         self.betas_cumsum[t] * self.num_timesteps],
+        embedding
+    )
 
-        model_out = self.model(x_in,
-                               [self.alphas_cumsum[t]*self.num_timesteps,
-                                self.betas_cumsum[t]*self.num_timesteps],embedding)
-
-        target = []
-        if self.objective == 'pred_res_noise':
-            target.append(x_res)
-            target.append(noise)
-
+    # ----- 1. Primary diffusion objective -----
+        if self.objective == "pred_res":
             pred_res = model_out[0]
-            pred_noise = model_out[1]
-        elif self.objective == 'pred_x0_noise':
-            target.append(x_start)
-            target.append(noise)
-
-            pred_res = x_input-model_out[0]
-            pred_noise = model_out[1]
+            target = x_res
+        elif self.objective == "pred_res_noise":
+            pred_res, pred_noise = model_out
+            target = [x_res, noise]
+        elif self.objective == "pred_x0_noise":
+            pred_x0, pred_noise = model_out
+            pred_res = x_input - pred_x0
+            target = [x_start, noise]
         elif self.objective == "pred_noise":
-            target.append(noise)
-
             pred_noise = model_out[0]
+            target = noise
+        else:
+            raise ValueError(f"unknown objective {self.objective}")
 
-        elif self.objective == "pred_res":
-            target.append(x_res)
+    # main residual loss
+        loss_main = 0
+        if isinstance(target, list):
+            for i in range(len(target)):
+                l = self.loss_fn(model_out[i], target[i], reduction="none")
+                l = reduce(l, "b ... -> b (...)","mean").mean()
+                loss_main += l
+        else:
+            loss_main = self.loss_fn(pred_res, target, reduction="none")
+            loss_main = reduce(loss_main, "b ... -> b (...)","mean").mean()
+
+    # coarse reconstruction (without refiner)
+        pred_clean = x_input - pred_res
+
+    # ----- 2. NAFNet refinement branch -----
+        clean_for_refine = pred_clean
+
+    # Optional: normalize input to NAFNet (keeps it numerically stable)
         
-            pred_res = model_out[0]
+        clean_for_refine = clean_for_refine - clean_for_refine.mean(dim=(2,3), keepdim=True)
+        clean_for_refine = clean_for_refine / (clean_for_refine.std(dim=(2,3), keepdim=True) + 1e-5)
 
-        else:
-            raise ValueError(f'unknown objective {self.objective}')
+        refined = self.NAFNet_refiner(clean_for_refine)
 
-        u_loss = False
-        if u_loss:
-            x_u = self.q_posterior_from_res_noise(pred_res, pred_noise, x, t)
-            u_gt = self.q_posterior_from_res_noise(x_res, noise, x, t)
-            loss = 10000*self.loss_fn(x_u, u_gt, reduction='none')
-            return [loss]
-        else:
-            loss_list = []
-            for i in range(len(model_out)):
-                loss = self.loss_fn(model_out[i], target[i], reduction='none')
-                loss = reduce(loss, 'b ... -> b (...)', 'mean').mean()
-                loss_list.append(loss)
+    # refinement *does not* replace pred_clean; it's auxiliary
+        loss_refine = self.loss_fn(refined, x_start, reduction="none")
+        loss_refine = reduce(loss_refine, "b ... -> b (...)","mean").mean()
 
-            if self.objective in ['pred_res', 'pred_res_noise', 'pred_x0_noise']:
-                if 'pred_res' in self.objective:
-                    pred_res = model_out[0]
-                else:
-                    pred_res = x_input - model_out[0]
+    # ----- 3. Combine losses -----
+        lambda_refine = 0.08  # small auxiliary weight (tune 0.01–0.1)
+        total_loss = loss_main + lambda_refine * loss_refine
 
-            pred_clean = x_input - pred_res  # coarse reconstruction
-
-
-            refined = self.NAFNet_refiner(pred_clean)              # 3-channel output
-
-        # --- 4. auxiliary reconstruction loss ---
-            loss_refine = self.loss_fn(refined, x_start, reduction='none')
-            loss_refine = reduce(loss_refine, 'b ... -> b (...)', 'mean').mean()
-
-        # --- 5. combine with small weight (CycleLatent style) ---
-            lambda_refine = 0.08  # tune 0.01–0.1
-            loss_list[0] = loss_list[0] + lambda_refine * loss_refine
-            return loss_list
+        return [total_loss]
 
     def forward(self, img, *args, **kwargs):
         if isinstance(img, list):
@@ -1321,24 +1310,35 @@ class Trainer(object):
 
         if self.condition:
             if opts.phase == "train":
-                self.dl_fog = cycle(self.accelerator.prepare(DataLoader(dataset[0], batch_size=2, shuffle=True, pin_memory=True, num_workers=2)))
-                self.dl_light = cycle(self.accelerator.prepare(DataLoader(dataset[1], batch_size=2, shuffle=True, pin_memory=True, num_workers=2)))
-                self.dl_rain = cycle(self.accelerator.prepare(DataLoader(dataset[2], batch_size=2, shuffle=True, pin_memory=True, num_workers=2)))
-                self.dl_snow = cycle(self.accelerator.prepare(DataLoader(dataset[3], batch_size=2, shuffle=True, pin_memory=True, num_workers=2)))
-                self.dl_blur = cycle(self.accelerator.prepare(DataLoader(dataset[4], batch_size=2, shuffle=True, pin_memory=True, num_workers=2)))
-                self.dl_mixed = cycle(self.accelerator.prepare(DataLoader(dataset[5], batch_size=2, shuffle=True, pin_memory=True, num_workers=2)))
+                self.dl_fog = cycle(self.accelerator.prepare(DataLoader(dataset[0], batch_size=4, shuffle=True, pin_memory=True, num_workers=4)))
+                self.dl_light = cycle(self.accelerator.prepare(DataLoader(dataset[1], batch_size=8, shuffle=True, pin_memory=True, num_workers=4)))
+                self.dl_rain = cycle(self.accelerator.prepare(DataLoader(dataset[2], batch_size=4, shuffle=True, pin_memory=True, num_workers=4)))
+                self.dl_snow = cycle(self.accelerator.prepare(DataLoader(dataset[3], batch_size=4, shuffle=True, pin_memory=True, num_workers=4)))
+                self.dl_blur = cycle(self.accelerator.prepare(DataLoader(dataset[4], batch_size=1, shuffle=True, pin_memory=True, num_workers=1)))
+                self.dl_mixed = cycle(self.accelerator.prepare(DataLoader(dataset[5], batch_size=4, shuffle=True, pin_memory=True, num_workers=4)))
                 self.val_dl_light = self.accelerator.prepare(DataLoader(dataset_val[0], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
                 self.val_dl_haze = self.accelerator.prepare(DataLoader(dataset_val[1], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
                 self.val_dl_rain = self.accelerator.prepare(DataLoader(dataset_val[2], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
                 self.val_dl_noise = self.accelerator.prepare(DataLoader(dataset_val[3], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
-                self.val_dl_blur = self.accelerator.prepare(DataLoader(dataset_val[4], batch_size=1, shuffle=False, pin_memory=True, num_workers=2))
+                self.val_dl_blur = self.accelerator.prepare(DataLoader(dataset_val[4], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
                 self.val_dl_mixed = self.accelerator.prepare(DataLoader(dataset_val[5], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))    
             else:
                 self.sample_dataset = dataset
                 
         torch.cuda.empty_cache()
+        nafnet_params = [p for n, p in diffusion_model.named_parameters() if "NAFNet_refiner" in n]
+        diffusion_params = [p for n, p in diffusion_model.named_parameters() if "NAFNet_refiner" not in n]
+
+# single optimizer with two groups
+        self.opt0 = Adam(
+        [
+        {"params": diffusion_params, "lr": train_lr},
+        {"params": nafnet_params, "lr": train_lr * 3.0},  # NAFNet ~3x faster LR
+        ],
+        betas=adam_betas
+        )
         # optimizer
-        self.opt0 = Adam(diffusion_model.parameters(), lr=train_lr, betas=adam_betas)
+       # self.opt0 = Adam(diffusion_model.parameters(), lr=train_lr, betas=adam_betas)
 
         if self.accelerator.is_main_process:
             self.ema = EMA(diffusion_model, beta=ema_decay,
@@ -1369,60 +1369,24 @@ class Trainer(object):
 
     def load(self, milestone):
         path = Path(self.results_folder / f'model-{milestone}.pt')
-
-        if not path.exists():
-            print("No model found - " + str(path))
-            return
-
-    # -----------------------------
-    # LOAD CHECKPOINT
-    # -----------------------------
-        data = torch.load(str(path), map_location=self.device)
-        print(f"\n=== Loading checkpoint: {path} ===\n")
-
-    # unwrap accelerated model
-        model = self.accelerator.unwrap_model(self.model)
-
-    # load weights (allow missing)
-        model.load_state_dict(data['model'], strict=False)
-        self.step = data['step']
-        print("✓ Model weights loaded")
-
-    # -----------------------------
-    # SAFE OPTIMIZER LOAD
-    # -----------------------------
-        try:
+        if path.exists():
+            data = torch.load(str(path), map_location=self.device)
+            self.model = self.accelerator.unwrap_model(self.model)
+  
+            self.model.load_state_dict(data['model'])
+            self.step = data['step']
+            
             self.opt0.load_state_dict(data['opt0'])
-            print("✓ Optimizer loaded")
-        except Exception as e:
-            print("⚠ Optimizer load failed:", e)
-            print("→ Using a fresh optimizer")
-
-    # load EMA if present
-        try:
+            self.opt0.param_groups[0]['capturable'] = True
             self.ema.load_state_dict(data['ema'])
-            print("✓ EMA loaded")
-        except:
-            print("⚠ No EMA in checkpoint")
 
-    # -----------------------------
-    # NOW PRINT MODEL SUMMARY
-    # -----------------------------
-        print("\n=== MODEL SUMMARY AFTER LOADING ===\n")
-        dummy_input = torch.randn(1, self.model.channels, 256, 256).to(self.device)
-        dummy_time = torch.randint(0, 1000, (1,)).to(self.device)
+            if exists(self.accelerator.scaler) and exists(data['scaler']):
+                self.accelerator.scaler.load_state_dict(data['scaler'])
 
-        try:
-            summary(model, 
-            input_data=(dummy_input, [dummy_time, dummy_time]), 
-            depth=4)
-        except Exception as e:
-            print("⚠ torchinfo could not run normally:", e)
-            print("Trying simple summary...")
-            print(model)
-
-        print("\n====================================\n")
-
+            print("load model - "+str(path))
+        else:
+            print("no model found - "+str(path))
+        # self.ema.to(self.device)
 
     def train(self):
         accelerator = self.accelerator

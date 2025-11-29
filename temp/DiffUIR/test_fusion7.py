@@ -42,7 +42,7 @@ image_size = 256
 
 opt = parsr_args()
 
-results_folder = "/scratch3/ven073/term2/DiffUIR/finetune/diffuir_fusion7"
+results_folder = "/scratch3/ven073/term2/DiffUIR/finetune/diffuir_fusion7_new"
 
 dataset = AlignedDataset_all(opt, image_size, augment_flip=False, equalizeHist=True, crop_patch=False, generation=False, task='mixed6')
 num_unet = 1
@@ -99,7 +99,7 @@ if not trainer.accelerator.is_local_main_process:
     pass
 else:
     
-    trainer.load(240)#best 70
+    trainer.load(10)#best 70
  
     trainer.set_results_folder('./result')
     trainer.test(last=True)

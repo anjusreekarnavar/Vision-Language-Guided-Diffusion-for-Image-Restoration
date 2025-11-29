@@ -8,7 +8,6 @@ from functools import partial
 from multiprocessing import cpu_count
 from pathlib import Path
 import torchvision.transforms as transforms
-from NAFNet.basicsr.models.archs.NAFNet_arch import NAFNet
 import Augmentor
 import cv2
 import numpy as np
@@ -21,6 +20,8 @@ from einops.layers.torch import Rearrange
 from ema_pytorch import EMA
 from PIL import Image
 import time
+from torchvision import utils as vutils
+import lpips
 from torch import einsum, nn
 from torch.optim import Adam, RAdam
 from torch.utils.data import DataLoader
@@ -30,7 +31,6 @@ from tqdm.auto import tqdm
 from thop import profile
 import copy
 import importlib
-from torchvision.utils import make_grid
 
 ModelResPrediction = namedtuple(
     'ModelResPrediction', ['pred_res', 'pred_noise', 'pred_x_start'])
@@ -285,29 +285,24 @@ class ResnetBlock(nn.Module):
             nn.SiLU(),
             nn.Linear(time_emb_dim, dim_out * 2)
         ) if exists(time_emb_dim) else None
+
         self.block1 = Block(dim, dim_out, groups=groups)
         self.block2 = Block(dim_out, dim_out, groups=groups)
-        self.res_conv = nn.Conv2d(dim, dim_out, 1) if dim != dim_out else nn.Identity()
+        self.res_conv = nn.Conv2d(
+            dim, dim_out, 1) if dim != dim_out else nn.Identity()
 
-    def forward(self, x, time_emb=None, scale_shift=None):
+    def forward(self, x, time_emb=None):
+
+        scale_shift = None
         if exists(self.mlp) and exists(time_emb):
             time_emb = self.mlp(time_emb)
             time_emb = rearrange(time_emb, 'b c -> b c 1 1')
-            scale_shift_time = time_emb.chunk(2, dim=1)
-        else:
-            scale_shift_time = None
+            scale_shift = time_emb.chunk(2, dim=1)
 
-        # Combine conditioning (scale_shift) with time embedding if both exist
-        combined_scale_shift = None
-        if exists(scale_shift) and exists(scale_shift_time):
-            combined_scale_shift = (scale_shift[0] + scale_shift_time[0], scale_shift[1] + scale_shift_time[1])
-        elif exists(scale_shift):
-            combined_scale_shift = scale_shift
-        elif exists(scale_shift_time):
-            combined_scale_shift = scale_shift_time
+        h = self.block1(x, scale_shift=scale_shift)
 
-        h = self.block1(x, scale_shift=combined_scale_shift)
         h = self.block2(h)
+
         return h + self.res_conv(x)
 
 
@@ -369,65 +364,6 @@ class Attention(nn.Module):
         out = rearrange(out, 'b h (x y) d -> b (h d) x y', x=h, y=w)
         return self.to_out(out)
 
-class PostConcatFusionBlock(nn.Module):
-    def __init__(self, in_channels, out_channels):
-        super().__init__()
-        # in_channels: degraded_img + noisy_sample + V_broadcast
-        # out_channels: init_dim (e.g., dim)
-        self.fusion = nn.Sequential(
-            # Layer 1: Interpret the highly dimensional concatenated input
-            nn.Conv2d(in_channels, out_channels, kernel_size=7, padding=3),
-            nn.SiLU(),
-            # Layer 2: Deeper interpretation of the fused features
-            nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1),
-            nn.SiLU()
-        )
-        
-    def forward(self, x):
-        return self.fusion(x)
-
-
-class LLAVAEmbeddingProjector(nn.Module):
-    # (Existing implementation remains the same: pools 512 tokens, projects 4096 -> 256)
-    def __init__(self, input_dim=4096, sequence_len=512, output_dim=256):
-        super().__init__()
-        self.token_proj = nn.Linear(input_dim, output_dim) 
-        self.final_proj = nn.Sequential(
-            nn.SiLU(),
-            nn.Linear(output_dim, output_dim)
-        )
-    def forward(self, llava_embedding):
-        x = F.layer_norm(llava_embedding, llava_embedding.shape[1:]) # Apply Layer Norm
-        x = self.token_proj(x)
-        v_global = x.mean(dim=1)
-        v_final = self.final_proj(v_global)
-        return v_final
-
-class NAFNet_Combine(NAFNet):
-    def forward(self, inp):
-        B, C, H, W = inp.shape
-        inp = self.check_image_size(inp)
-
-        x = self.intro(inp)
-        encs = []
-        for encoder, down in zip(self.encoders, self.downs):
-            x = encoder(x)
-            encs.append(x)
-            x = down(x)
-
-        x = self.middle_blks(x)
-
-        for decoder, up, enc_skip in zip(self.decoders, self.ups, encs[::-1]):
-            x = up(x)
-            x = x + enc_skip
-            x = decoder(x)
-
-        x = self.ending(x)
-
-        # weight of SCM
-        weight = 1
-        x = x * weight
-        return x
 
 class Unet(nn.Module):
     def __init__(
@@ -446,25 +382,29 @@ class Unet(nn.Module):
     ):
         super().__init__()
 
+        # determine dimensions
+
         self.channels = channels
         self.depth = len(dim_mults)
         input_channels = channels + channels * (1 if condition else 0)
-        input_channels+=256
+
         init_dim = default(init_dim, dim)
         self.init_conv = nn.Conv2d(input_channels, init_dim, 7, padding=3)
 
         dims = [init_dim, *map(lambda m: dim * m, dim_mults)]
         in_out = list(zip(dims[:-1], dims[1:]))
-        block_klass = partial(ResnetBlock, groups=resnet_block_groups)
-        self.fusion_block = PostConcatFusionBlock(
-            in_channels=input_channels, 
-            out_channels=init_dim
-        )
 
-        # Time embedding
+        block_klass = partial(ResnetBlock, groups=resnet_block_groups)
+
+        # time embeddings
+
         time_dim = dim * 4
-        if learned_sinusoidal_cond or random_fourier_features:
-            sinu_pos_emb = RandomOrLearnedSinusoidalPosEmb(learned_sinusoidal_dim, random_fourier_features)
+
+        self.random_or_learned_sinusoidal_cond = learned_sinusoidal_cond or random_fourier_features
+
+        if self.random_or_learned_sinusoidal_cond:
+            sinu_pos_emb = RandomOrLearnedSinusoidalPosEmb(
+                learned_sinusoidal_dim, random_fourier_features)
             fourier_dim = learned_sinusoidal_dim + 1
         else:
             sinu_pos_emb = SinusoidalPosEmb(dim)
@@ -476,24 +416,22 @@ class Unet(nn.Module):
             nn.GELU(),
             nn.Linear(time_dim, time_dim)
         )
-        # NEW: Initialize the projector inside the UNet
-        self.llava_projector = LLAVAEmbeddingProjector(
-            input_dim=4096, 
-            sequence_len=512, 
-            output_dim=256
-        )
 
-      
-        # UNet downsampling blocks
+        # layers
+
         self.downs = nn.ModuleList([])
         self.ups = nn.ModuleList([])
+        num_resolutions = len(in_out)
+
         for ind, (dim_in, dim_out) in enumerate(in_out):
-            is_last = ind >= (len(in_out) - 1)
+            is_last = ind >= (num_resolutions - 1)
+
             self.downs.append(nn.ModuleList([
                 block_klass(dim_in, dim_in, time_emb_dim=time_dim),
                 block_klass(dim_in, dim_in, time_emb_dim=time_dim),
                 Residual(PreNorm(dim_in, LinearAttention(dim_in))),
-                Downsample(dim_in, dim_out) if not is_last else nn.Conv2d(dim_in, dim_out, 3, padding=1)
+                Downsample(dim_in, dim_out) if not is_last else nn.Conv2d(
+                    dim_in, dim_out, 3, padding=1)
             ]))
 
         mid_dim = dims[-1]
@@ -503,11 +441,13 @@ class Unet(nn.Module):
 
         for ind, (dim_in, dim_out) in enumerate(reversed(in_out)):
             is_last = ind == (len(in_out) - 1)
+
             self.ups.append(nn.ModuleList([
                 block_klass(dim_out + dim_in, dim_out, time_emb_dim=time_dim),
                 block_klass(dim_out + dim_in, dim_out, time_emb_dim=time_dim),
                 Residual(PreNorm(dim_out, LinearAttention(dim_out))),
-                Upsample(dim_out, dim_in) if not is_last else nn.Conv2d(dim_out, dim_in, 3, padding=1)
+                Upsample(dim_out, dim_in) if not is_last else nn.Conv2d(
+                    dim_out, dim_in, 3, padding=1)
             ]))
 
         default_out_dim = channels * (1 if not learned_variance else 2)
@@ -522,56 +462,37 @@ class Unet(nn.Module):
         mod_pad_w = (s - w % s) % s
         x = F.pad(x, (0, mod_pad_w, 0, mod_pad_h), 'reflect')
         return x
-
-    def forward(self, x, time, embedding=None):
-
-      
+    
+    def forward(self, x, time):
         H, W = x.shape[2:]
         x = self.check_image_size(x, H, W)
-        B,C,_,_=x.shape
-    
-        c_vec = self.llava_projector(embedding)
-            
-            # Broadcast: (B, 256) -> (B, 256, H, W)
-        V_broadcast = c_vec[:, :, None, None].expand(
-                x.shape[0], 256, H, W
-            )
-            
-            # 3. Concatenate the broadcasted embedding map with the base features
-            # x_final shape: (B, init_dim + 256, H, W)
-        x = torch.cat([x, V_broadcast], dim=1) 
-
-
-        x = self.fusion_block(x)
-
+        x = self.init_conv(x)
         r = x.clone()
-        t = self.time_mlp(time)
 
+        t = self.time_mlp(time)
 
         h = []
 
         for block1, block2, attn, downsample in self.downs:
             x = block1(x, t)
             h.append(x)
+
             x = block2(x, t)
             x = attn(x)
             h.append(x)
+
             x = downsample(x)
-          
 
         x = self.mid_block1(x, t)
         x = self.mid_attn(x)
         x = self.mid_block2(x, t)
 
-     
-
         for block1, block2, attn, upsample in self.ups:
             x = torch.cat((x, h.pop()), dim=1)
             x = block1(x, t)
-     
+
             x = torch.cat((x, h.pop()), dim=1)
             x = block2(x, t)
-           
             x = attn(x)
 
             x = upsample(x)
@@ -582,6 +503,7 @@ class Unet(nn.Module):
         x = self.final_conv(x)
         x = x[..., :H, :W].contiguous()
         return x
+
 
 class UnetRes(nn.Module):
     def __init__(
@@ -624,12 +546,12 @@ class UnetRes(nn.Module):
                         learned_sinusoidal_dim=learned_sinusoidal_dim,
                         condition=condition)
 
-    def forward(self, x, time,embedding=None):
+    def forward(self, x, time):
         if self.objective == "pred_noise":
             time = time[1]
         elif self.objective == "pred_res":
             time = time[0]
-        return [self.unet0(x, time,embedding=embedding)]
+        return [self.unet0(x, time)]
 
 # gaussian diffusion trainer class
 
@@ -731,11 +653,6 @@ class ResidualDiffusion(nn.Module):
         self.condition = condition
         self.test_res_or_noise = test_res_or_noise
         self.delta_end = delta_end
-        self.NAFNet = NAFNet_Combine(img_channel=3,
-                             width=64,
-                             enc_blk_nums=[2, 2, 4, 8],
-                             middle_blk_num=12,
-                             dec_blk_nums=[2, 2, 2, 2])
 
         if self.condition:
             self.sum_scale = sum_scale if sum_scale else 0.01
@@ -917,14 +834,14 @@ class ResidualDiffusion(nn.Module):
             self.posterior_log_variance_clipped, t, x_t.shape)
         return posterior_mean, posterior_variance, posterior_log_variance_clipped
 
-    def model_predictions(self, x_input, x, t, task=None, clip_denoised=True,embedding=None):
+    def model_predictions(self, x_input, x, t, task=None, clip_denoised=True):
         if not self.condition:
             x_in = x
         else:
             x_in = torch.cat((x, x_input), dim=1)
         model_output = self.model(x_in,
                                   [self.alphas_cumsum[t]*self.num_timesteps,
-                                      self.betas_cumsum[t]*self.num_timesteps],embedding=embedding)
+                                      self.betas_cumsum[t]*self.num_timesteps])
         maybe_clip = partial(torch.clamp, min=-1.,
                              max=1.) if clip_denoised else identity
 
@@ -968,14 +885,11 @@ class ResidualDiffusion(nn.Module):
             pred_noise = self.predict_noise_from_res(x, t, x_input, pred_res)
             x_start = x_input - pred_res
             x_start = maybe_clip(x_start)
-            x_start = self.NAFNet(x_start)
-            x_start = maybe_clip(x_start)
-            
 
         return ModelResPrediction(pred_res, pred_noise, x_start)
 
-    def p_mean_variance(self, x_input, x, t,embedding=None):
-        preds = self.model_predictions(x_input, x, t,embedding=embedding)
+    def p_mean_variance(self, x_input, x, t):
+        preds = self.model_predictions(x_input, x, t)
         pred_res = preds.pred_res
         x_start = preds.pred_x_start
 
@@ -984,11 +898,11 @@ class ResidualDiffusion(nn.Module):
         return model_mean, posterior_variance, posterior_log_variance, x_start
 
     @torch.no_grad()
-    def p_sample(self, x_input, x, t: int,embedding=None):
+    def p_sample(self, x_input, x, t: int):
         b, *_, device = *x.shape, x.device
         batched_times = torch.full(
             (x.shape[0],), t, device=x.device, dtype=torch.long)
-        model_mean, _, model_log_variance, x_start = self.p_mean_variance(x_input, x=x, t=batched_times,embedding=embedding)
+        model_mean, _, model_log_variance, x_start = self.p_mean_variance(x_input, x=x, t=batched_times)
         noise = torch.randn_like(x) if t > 0 else 0.  # no noise if t == 0
         pred_img = model_mean + (0.5 * model_log_variance).exp() * noise
         return pred_img, x_start
@@ -1012,7 +926,7 @@ class ResidualDiffusion(nn.Module):
             img_list = []
 
         for t in tqdm(reversed(range(0, self.num_timesteps)), desc='sampling loop time step', total=self.num_timesteps):
-            img, x_start = self.p_sample(x_input, img, t,embedding=embedding)
+            img, x_start = self.p_sample(x_input, img, t)
 
             if not last:
                 img_list.append(img)
@@ -1031,7 +945,7 @@ class ResidualDiffusion(nn.Module):
             return unnormalize_to_zero_to_one(img_list)
 
     @torch.no_grad()
-    def ddim_sample(self, x_input, shape, last=True, task=None,embedding=None):
+    def ddim_sample(self, x_input, shape, last=True, task=None):
         x_input = x_input[0]
 
         batch, device, total_timesteps, sampling_timesteps, eta, objective = shape[
@@ -1063,7 +977,7 @@ class ResidualDiffusion(nn.Module):
         for time, time_next in tqdm(time_pairs, desc='sampling loop time step'):
             time_cond = torch.full(
                 (batch,), time, device=device, dtype=torch.long)
-            preds = self.model_predictions(x_input, img, time_cond, task,embedding=embedding)
+            preds = self.model_predictions(x_input, img, time_cond, task)
 
             pred_res = preds.pred_res
             pred_noise = preds.pred_noise
@@ -1134,7 +1048,7 @@ class ResidualDiffusion(nn.Module):
             return unnormalize_to_zero_to_one(img_list)
 
     @torch.no_grad()
-    def sample(self, x_input=0, batch_size=16, last=True, task=None,embedding=None):
+    def sample(self, x_input=0, batch_size=16, last=True, task=None):
         image_size, channels = self.image_size, self.channels
         sample_fn = self.p_sample_loop if not self.is_ddim_sampling else self.ddim_sample
         if self.condition:
@@ -1145,7 +1059,7 @@ class ResidualDiffusion(nn.Module):
             size = (batch_size, channels, h, w)
         else:
             size = (batch_size, channels, image_size, image_size)
-        return sample_fn(x_input, size, last=last, task=task,embedding=embedding)
+        return sample_fn(x_input, size, last=last, task=task)
 
     def q_sample(self, x_start, x_res, condition, t, noise=None):
         noise = default(noise, lambda: torch.randn_like(x_start))
@@ -1170,7 +1084,6 @@ class ResidualDiffusion(nn.Module):
             x_input = 2 * imgs[1] - 1
             x_start = 2 * imgs[0] - 1  #gt:imgs[0], cond:imgs[1]
             task = imgs[2][0]
-            embedding=imgs[3]
 
 
         noise = default(noise, lambda: torch.randn_like(x_start))
@@ -1189,50 +1102,47 @@ class ResidualDiffusion(nn.Module):
 
         model_out = self.model(x_in,
                                [self.alphas_cumsum[t]*self.num_timesteps,
-                                self.betas_cumsum[t]*self.num_timesteps],embedding)
+                                self.betas_cumsum[t]*self.num_timesteps])
 
+        target = []
+        if self.objective == 'pred_res_noise':
+            target.append(x_res)
+            target.append(noise)
+
+            pred_res = model_out[0]
+            pred_noise = model_out[1]
+        elif self.objective == 'pred_x0_noise':
+            target.append(x_start)
+            target.append(noise)
+
+            pred_res = x_input-model_out[0]
+            pred_noise = model_out[1]
+        elif self.objective == "pred_noise":
+            target.append(noise)
+
+            pred_noise = model_out[0]
+
+        elif self.objective == "pred_res":
+            target.append(x_res)
         
-        if self.objective == "pred_res": 
-            pred_res = model_out[0] 
-            target = x_res 
-        elif self.objective == "pred_res_noise": 
-            pred_res, pred_noise = model_out 
-            target = [x_res, noise] 
-        elif self.objective == "pred_x0_noise":
-            pred_x0, pred_noise = model_out 
-            pred_res = x_input - pred_x0 
-            target = [x_start, noise] 
-        elif self.objective == "pred_noise": 
-            pred_noise = model_out[0] 
-            target = noise 
-        else: 
-            raise ValueError(f"unknown objective {self.objective}")
-        loss_main = 0 
-        if isinstance(target, list): 
-            for i in range(len(target)): 
-                l = self.loss_fn(model_out[i], target[i], reduction="none") 
-                l = reduce(l, "b ... -> b (...)","mean").mean() 
-                loss_main += l
+            pred_res = model_out[0]
+
         else:
-            loss_main = self.loss_fn(pred_res, target, reduction="none") 
-            loss_main = reduce(loss_main, "b ... -> b (...)","mean").mean()
-        pred_clean = x_input - pred_res
-        clean_for_refine = pred_clean
+            raise ValueError(f'unknown objective {self.objective}')
 
-# Optional: normalize for NAFNet stability
-        if self.training:
-            clean_for_refine = clean_for_refine - clean_for_refine.mean(dim=(2,3), keepdim=True)
-            clean_for_refine = clean_for_refine / (clean_for_refine.std(dim=(2,3), keepdim=True) + 1e-5)
-
-        refined = self.NAFNet_refiner(clean_for_refine)
-
-        loss_refine = self.loss_fn(refined, x_start, reduction="none") 
-        loss_refine = reduce(loss_refine, "b ... -> b (...)","mean").mean()
-         
-        lambda_refine = 0.08 # small auxiliary weight (tune 0.01–0.1) 
-        total_loss = loss_main + lambda_refine * loss_refine 
-        return [total_loss]
-
+        u_loss = False
+        if u_loss:
+            x_u = self.q_posterior_from_res_noise(pred_res, pred_noise, x, t)
+            u_gt = self.q_posterior_from_res_noise(x_res, noise, x, t)
+            loss = 10000*self.loss_fn(x_u, u_gt, reduction='none')
+            return [loss]
+        else:
+            loss_list = []
+            for i in range(len(model_out)):
+                loss = self.loss_fn(model_out[i], target[i], reduction='none')
+                loss = reduce(loss, 'b ... -> b (...)', 'mean').mean()
+                loss_list.append(loss)
+            return loss_list
 
     def forward(self, img, *args, **kwargs):
         if isinstance(img, list):
@@ -1252,7 +1162,6 @@ class Trainer(object):
         self,
         diffusion_model,
         dataset,
-        dataset_val,
         opts,
         *,
         train_batch_size=16,
@@ -1281,7 +1190,6 @@ class Trainer(object):
             mixed_precision='fp16' if fp16 else 'no'
         )
         self.sub_dir = sub_dir
-        self.best_psnr=-1
         self.accelerator.native_amp = amp
         self.num_unet = num_unet
         self.model = diffusion_model
@@ -1290,9 +1198,7 @@ class Trainer(object):
             num_samples), 'number of samples must have an integer square root'
         self.num_samples = num_samples
         self.save_and_sample_every = save_and_sample_every
-        self.best_val_loss = float('inf') 
-        self.patience=10
-        self.patience_counter=0
+
         self.batch_size = train_batch_size
         self.gradient_accumulate_every = gradient_accumulate_every
 
@@ -1302,34 +1208,17 @@ class Trainer(object):
 
         if self.condition:
             if opts.phase == "train":
-                self.dl_fog = cycle(self.accelerator.prepare(DataLoader(dataset[0], batch_size=1, shuffle=True, pin_memory=True, num_workers=4)))
-                self.dl_light = cycle(self.accelerator.prepare(DataLoader(dataset[1], batch_size=1, shuffle=True, pin_memory=True, num_workers=4)))
-                self.dl_rain = cycle(self.accelerator.prepare(DataLoader(dataset[2], batch_size=1, shuffle=True, pin_memory=True, num_workers=2)))
-                self.dl_snow = cycle(self.accelerator.prepare(DataLoader(dataset[3], batch_size=1, shuffle=True, pin_memory=True, num_workers=2)))
+                self.dl_fog = cycle(self.accelerator.prepare(DataLoader(dataset[0], batch_size=4, shuffle=True, pin_memory=True, num_workers=4)))
+                self.dl_light = cycle(self.accelerator.prepare(DataLoader(dataset[1], batch_size=1, shuffle=True, pin_memory=True, num_workers=2)))
+                self.dl_rain = cycle(self.accelerator.prepare(DataLoader(dataset[2], batch_size=2, shuffle=True, pin_memory=True, num_workers=2)))
+                self.dl_snow = cycle(self.accelerator.prepare(DataLoader(dataset[3], batch_size=2, shuffle=True, pin_memory=True, num_workers=2)))
                 self.dl_blur = cycle(self.accelerator.prepare(DataLoader(dataset[4], batch_size=1, shuffle=True, pin_memory=True, num_workers=2)))
-                self.dl_mixed = cycle(self.accelerator.prepare(DataLoader(dataset[5], batch_size=1, shuffle=True, pin_memory=True, num_workers=4)))
-                self.val_dl_light = self.accelerator.prepare(DataLoader(dataset_val[0], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
-                self.val_dl_haze = self.accelerator.prepare(DataLoader(dataset_val[1], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
-                self.val_dl_rain = self.accelerator.prepare(DataLoader(dataset_val[2], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
-                self.val_dl_noise = self.accelerator.prepare(DataLoader(dataset_val[3], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
-                self.val_dl_blur = self.accelerator.prepare(DataLoader(dataset_val[4], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))
-                self.val_dl_mixed = self.accelerator.prepare(DataLoader(dataset_val[5], batch_size=4, shuffle=False, pin_memory=True, num_workers=2))    
             else:
                 self.sample_dataset = dataset
                 
-        torch.cuda.empty_cache()
-        # optimizer
-        nafnet_params = [p for n, p in diffusion_model.named_parameters() if "NAFNet_refiner" in n]
-        diffusion_params = [p for n, p in diffusion_model.named_parameters() if "NAFNet_refiner" not in n]
 
-# single optimizer with two groups
-        self.opt0 = Adam(
-        [
-        {"params": diffusion_params, "lr": train_lr},
-        {"params": nafnet_params, "lr": train_lr * 3.0},  # NAFNet ~3x faster LR
-        ],
-        betas=adam_betas
-            )
+        # optimizer
+        self.opt0 = Adam(diffusion_model.parameters(), lr=train_lr, betas=adam_betas)
 
         if self.accelerator.is_main_process:
             self.ema = EMA(diffusion_model, beta=ema_decay,
@@ -1375,8 +1264,7 @@ class Trainer(object):
                 self.accelerator.scaler.load_state_dict(data['scaler'])
 
             print("load model - "+str(path))
-        else:
-            print("no model found - "+str(path))
+
         # self.ema.to(self.device)
 
     def train(self):
@@ -1387,7 +1275,6 @@ class Trainer(object):
             while self.step < self.train_num_steps:
 
                 total_loss = [0]
-                torch.cuda.empty_cache()
                 
                 for _ in range(self.gradient_accumulate_every):
                     if self.condition:
@@ -1396,19 +1283,17 @@ class Trainer(object):
                         batch3 = next(self.dl_rain)
                         batch4 = next(self.dl_snow)
                         batch5 = next(self.dl_blur)
-                        batch6=next(self.dl_mixed)
                        
                         data = {}
                         for k, v in batch1.items():
                             if 'path' in k:
-                                data[k] = batch1[k] + batch2[k] + batch3[k] + batch4[k] + batch5[k]+batch6[k]
+                                data[k] = batch1[k] + batch2[k] + batch3[k] + batch4[k] + batch5[k]
                             else:
-                                data[k] = torch.cat([batch1[k], batch2[k], batch3[k], batch4[k], batch5[k],batch6[k]], dim=0)
+                                data[k] = torch.cat([batch1[k], batch2[k], batch3[k], batch4[k], batch5[k]], dim=0)
                         gt = data["gt"].to(self.device)
                         cond_input = data["adap"].to(self.device)
                         task = data["A_paths"]
-                        embed=data["embed"].to(self.device)
-                        data = [gt, cond_input, task,embed]
+                        data = [gt, cond_input, task]
                     else:
                         data = next(self.dl)
                         data = data[0] if isinstance(data, list) else data
@@ -1424,7 +1309,7 @@ class Trainer(object):
                         self.accelerator.backward(loss[i])
 
                 accelerator.clip_grad_norm_(self.model.parameters(), 1.0)
-                torch.cuda.empty_cache()
+
                 accelerator.wait_for_everyone()
 
                 self.opt0.step()
@@ -1436,56 +1321,6 @@ class Trainer(object):
                 if accelerator.is_main_process:
                     self.ema.to(self.device)
                     self.ema.update()
-
-                    if self.step % (self.save_and_sample_every * 5) == 0:
-                        self.ema.ema_model.eval()
-                        val_dataloaders = [
-                            self.val_dl_light,
-                            self.val_dl_haze,
-                            self.val_dl_rain,
-                            self.val_dl_noise,
-                            self.val_dl_blur,
-                            self.val_dl_mixed
-                        ]
-                        val_loss=0
-                        val_psnr=0
-                        val_ssim=0
-                        count=0
-                        self.model.eval()
-                        with torch.no_grad():
-                            for loader in val_dataloaders:
-                               for items in loader:
-                                    x_input=items["adap"].to(self.device)
-                                    gt=items["gt"].to(self.device)
-                                    embed=items["embed"].to(self.device)
-
-                                    loss_val=self.model([gt, x_input, items["A_paths"],embed])
-                                    val_loss+=sum([l.item() for l in loss_val])/len(loss_val)
-                                    all_images=self.ema.ema_model.sample(x_input,batch_size=1,last=True,task=items["A_paths"][0],embedding=embed)
-                                    sr_img = tensor2img(all_images[-1], rgb2bgr=True)
-                                    gt_img = tensor2img(gt, rgb2bgr=True)
-
-                                    val_psnr+=metric_module.calculate_psnr(sr_img, gt_img, crop_border=0, test_y_channel=True)
-                                    val_ssim+=metric_module.calculate_ssim(sr_img, gt_img, crop_border=0, test_y_channel=True)
-                                    count+=1
-                                    
-                        val_loss=val_loss/count
-                        val_psnr=val_psnr/count
-                        val_ssim=val_ssim/count
-                        print(f"[Step {self.step}] Val Loss: {val_loss:.4f}, PSNR: {val_psnr:.4f}, SSIM: {val_ssim:.4f}")
-                        if val_psnr > self.best_psnr:
-                            self.best_psnr = val_psnr
-                            self.save(f"best-psnr-{self.step}")
-                        if val_loss<self.best_val_loss:
-                            self.patience_counter=0
-                            
-                        else:
-                            self.patience_counter+=1
-                        self.model.train() 
-                        if self.patience_counter>=self.patience:
-                            accelerator.print(f"Early stopping at step {self.step}: Validation Loss did not improve for {self.patience} consecutive checks.")
-                            self.save(f"best-loss-{self.step}") 
-                            break
 
                     if self.step != 0 and self.step % (self.save_and_sample_every*10) == 0:
                         milestone = self.step // self.save_and_sample_every
@@ -1500,84 +1335,75 @@ class Trainer(object):
         self.ema.ema_model.init()
         self.ema.to(self.device)
         print("test start")
+        self.loss_fn = lpips.LPIPS(net='vgg')
+        self.loss_fn.cuda()
         if self.condition:
             self.ema.ema_model.eval()
-            loader = DataLoader(
-                dataset=self.sample_dataset,
-                batch_size=1)
             i = 0
             cnt = 0
             opt_metric = {
                 'psnr': {
                     'type': 'calculate_psnr',
                     'crop_border': 0,
-                    'test_y_channel': True
+                    'test_y_channel': False
                     },
                 'ssim': {
                     'type': 'calculate_ssim',
                     'crop_border': 0,
-                    'test_y_channel': True
+                    'test_y_channel': False
                     }
                 }
             self.metric_results = {
                 metric: 0
                 for metric in opt_metric.keys()
             }
-            tran = transforms.ToTensor()
-            for items in loader:
-                if self.condition:
-                    file_ = items["A_paths"][0]
-                    file_name = file_.split('/')[-4]
-                else:
-                    file_name = f'{i}.png'
+            dist_all = 0
 
+            for i in range(self.sample_dataset[0].shape[0]):
+                # i=4
+                x_input_sample = torch.tensor(self.sample_dataset[0][i]).to(self.device)
+                gt = torch.tensor(self.sample_dataset[1][i]).to(self.device)
+                
+                x_input_sample = x_input_sample.permute(2,0,1).contiguous().unsqueeze(0)/255
+                gt = gt.permute(2,0,1).contiguous().unsqueeze(0)/255
                 i += 1
+                temp = []
+                for k in range(2):
+                        with torch.no_grad():
+                            batches = self.num_samples
+                            asd = x_input_sample[:, :, :, k*1024:(k+1)*1024]
+                            all_images_list = list(self.ema.ema_model.sample(asd, batch_size=batches, last=last, task=None))
+                        all_images_list = [all_images_list[-1]]
+                        all_images = torch.cat(all_images_list, dim=0)
+                        temp.append(all_images)
+                all_images = torch.cat([temp[0],temp[1]],dim=-1)
                 
-                start_time = time.time()
+                #------------------------calculate lpips----------------------------------------
                 with torch.no_grad():
-                    batches = self.num_samples
-                    
-                    data = items
-                    x_input_sample = data["adap"].to(self.device)
-                    gt = data["gt"].to(self.device)
-                    embed = data["embed"].to(self.device)
+                    dist01 = self.loss_fn.forward(all_images, gt)
+                dist_all += dist01
 
-                    all_images_list = list(self.ema.ema_model.sample(
-                            x_input_sample, batch_size=batches, last=last, embedding=embed))
-                print(time.time()-start_time)
-                all_images_list = [all_images_list[-1]]
-                all_images = torch.cat(all_images_list, dim=0)
- 
-                if last:
-                    nrow = int(math.sqrt(self.num_samples))
-                else:
-                    nrow = all_images.shape[0]
-                save_path = str(self.results_folder / file_name)
-                os.makedirs(save_path, exist_ok=True)
-                full_path = os.path.join(save_path, file_.split('/')[-1]).replace('_fake_B','')
-                utils.save_image(all_images, full_path, nrow=nrow)
-                print("test-save "+full_path)
+                #------------------------save_image----------------------------------------
+                vutils.save_image(all_images, './udc_our/' + str(cnt) +'_test.jpg', normalize=True)
                 
-            #calculate the metric
-            
                 sr_img = tensor2img(all_images, rgb2bgr=True)
                 gt_img = tensor2img(gt, rgb2bgr=True)
                 opt_metric_ = {
                     'psnr': {
                         'type': 'calculate_psnr',
                         'crop_border': 0,
-                        'test_y_channel': True
+                        'test_y_channel': False
                         },
                     'ssim': {
                         'type': 'calculate_ssim',
                         'crop_border': 0,
-                        'test_y_channel': True
+                        'test_y_channel': False
                         }
                     }
                 for name, opt_ in opt_metric_.items():
                     metric_type = opt_.pop('type')
                     self.metric_results[name] += getattr(metric_module, metric_type)(sr_img, gt_img, **opt_)
-               
+
                 cnt += 1
 
             current_metric = {}
@@ -1586,6 +1412,7 @@ class Trainer(object):
                 current_metric[metric] = self.metric_results[metric]
             print(current_metric['psnr'])
             print(current_metric['ssim'])
+            print(dist_all / cnt)
         
         print("test end")
 

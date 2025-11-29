@@ -3,8 +3,8 @@ os.environ['CUDA_VISIBLE_DEVICES'] = '0'
 import sys
 import argparse
 from data import create_dataset
-from data.data_train_llava import AlignedDataset_all
-from src.model_cross import (ResidualDiffusion,Trainer, Unet, UnetRes,set_seed)
+from data.data_target_train import AlignedDataset_all
+from src.model_concatenate_new3 import (ResidualDiffusion,Trainer, Unet, UnetRes,set_seed)
 import warnings
 warnings.filterwarnings("ignore", category=FutureWarning)
 def parsr_args():
@@ -42,7 +42,7 @@ image_size = 256
 
 opt = parsr_args()
 
-results_folder = "/scratch3/ven073/term2/DiffUIR/finetune/diffuir_cross"
+results_folder = "/scratch3/ven073/term2/DiffUIR/finetune/diffuir_concatenate_new3"
 
 dataset = AlignedDataset_all(opt, image_size, augment_flip=False, equalizeHist=True, crop_patch=False, generation=False, task='mixed6')
 num_unet = 1
@@ -99,6 +99,6 @@ if not trainer.accelerator.is_local_main_process:
     pass
 else:
     
-    trainer.load(140)#best 70
+    trainer.load(10)#best 70
     trainer.set_results_folder('./result')
     trainer.test(last=True)

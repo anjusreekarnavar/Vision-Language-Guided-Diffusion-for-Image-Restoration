@@ -386,6 +386,29 @@ class Attention(nn.Module):
         return self.to_out(out)
 
 
+class FeatureModulator(nn.Module):
+    def __init__(self, feature_dim, cond_dim=256):
+        super().__init__()
+        # Project global LLaVA vector (B, 256) to the size of the feature channels (feature_dim)
+        self.proj_scale = nn.Linear(cond_dim, feature_dim)
+        self.proj_shift = nn.Linear(cond_dim, feature_dim)
+        
+    def forward(self, x_in, c_vec):
+        # x_in: (B, C, H, W), c_vec: (B, 256)
+        
+        # 1. Generate Scale and Shift from LLaVA vector
+        scale = self.proj_scale(c_vec)
+        shift = self.proj_shift(c_vec)
+        
+        # 2. Reshape for broadcasting: (B, C) -> (B, C, 1, 1)
+        scale = scale.unsqueeze(-1).unsqueeze(-1)
+        shift = shift.unsqueeze(-1).unsqueeze(-1)
+        
+        # 3. Apply Modulation: (x * scale) + shift
+        # We use (1 + scale) to stabilize training by having the initial scale be 1.
+        return x_in * (1 + scale) + shift
+
+
 
 class LLAVAEmbeddingProjector(nn.Module):
     # (Existing implementation remains the same: pools 512 tokens, projects 4096 -> 256)
@@ -428,12 +451,9 @@ class Unet(nn.Module):
         self.init_conv = nn.Conv2d(input_channels, init_dim, 7, padding=3)
 
         dims = [init_dim, *map(lambda m: dim * m, dim_mults)]
-        in_out = list(zip(dims[:-1], dims[1:]))
+        self.in_out = list(zip(dims[:-1], dims[1:]))
+        in_out=self.in_out
         block_klass = partial(ResnetBlock, groups=resnet_block_groups)
-        self.residual_scale_proj = nn.Sequential(
-            nn.Linear(256, dim), # Project LLaVA (256) to the channel size of the residual (dim)
-            nn.Sigmoid()         # Output a scaling factor between 0 and 1
-        )
 
         # Time embedding
         time_dim = dim * 4
@@ -456,15 +476,12 @@ class Unet(nn.Module):
             sequence_len=512, 
             output_dim=256
         )
-        self.residual_scale_proj = nn.Sequential(
-            nn.Linear(256, dim), # Project LLaVA (256) to the channel size of the residual (dim)
-            nn.Sigmoid()         # Output a scaling factor between 0 and 1
-        )
 
       
         # UNet downsampling blocks
         self.downs = nn.ModuleList([])
         self.ups = nn.ModuleList([])
+        self.modulators = nn.ModuleList([]) 
         for ind, (dim_in, dim_out) in enumerate(in_out):
             is_last = ind >= (len(in_out) - 1)
             self.downs.append(nn.ModuleList([
@@ -473,11 +490,12 @@ class Unet(nn.Module):
                 Residual(PreNorm(dim_in, LinearAttention(dim_in))),
                 Downsample(dim_in, dim_out) if not is_last else nn.Conv2d(dim_in, dim_out, 3, padding=1)
             ]))
-
+            self.modulators.append(FeatureModulator(dim_in))
         mid_dim = dims[-1]
         self.mid_block1 = block_klass(mid_dim, mid_dim, time_emb_dim=time_dim)
         self.mid_attn = Residual(PreNorm(mid_dim, Attention(mid_dim)))
         self.mid_block2 = block_klass(mid_dim, mid_dim, time_emb_dim=time_dim)
+        self.mid_modulator = FeatureModulator(mid_dim)
 
         for ind, (dim_in, dim_out) in enumerate(reversed(in_out)):
             is_last = ind == (len(in_out) - 1)
@@ -487,6 +505,7 @@ class Unet(nn.Module):
                 Residual(PreNorm(dim_out, LinearAttention(dim_out))),
                 Upsample(dim_out, dim_in) if not is_last else nn.Conv2d(dim_out, dim_in, 3, padding=1)
             ]))
+            self.modulators.append(FeatureModulator(dim_out))
 
         default_out_dim = channels * (1 if not learned_variance else 2)
         self.out_dim = default(out_dim, default_out_dim)
@@ -509,9 +528,6 @@ class Unet(nn.Module):
         B,C,_,_=x.shape
     
         c_vec = self.llava_projector(embedding)
-        residual_scale = self.residual_scale_proj(c_vec)
-        residual_scale = residual_scale.unsqueeze(-1).unsqueeze(-1)
-        
             
             # Broadcast: (B, 256) -> (B, 256, H, W)
         V_broadcast = c_vec[:, :, None, None].expand(
@@ -526,16 +542,17 @@ class Unet(nn.Module):
         x = self.init_conv(x)
 
         r = x.clone()
-        r_scaled = r * residual_scale
         t = self.time_mlp(time)
 
 
         h = []
 
-        for block1, block2, attn, downsample in self.downs:
+        for ind, (block1, block2, attn, downsample) in enumerate(self.downs):
             x = block1(x, t)
+            x = self.modulators[ind](x, c_vec)  
             h.append(x)
             x = block2(x, t)
+            x = self.modulators[ind](x, c_vec)  
             x = attn(x)
             h.append(x)
             x = downsample(x)
@@ -544,22 +561,23 @@ class Unet(nn.Module):
         x = self.mid_block1(x, t)
         x = self.mid_attn(x)
         x = self.mid_block2(x, t)
+        x = self.mid_modulator(x, c_vec)
 
      
 
-        for block1, block2, attn, upsample in self.ups:
+        for ind, (block1, block2, attn, upsample) in enumerate(self.ups):
             x = torch.cat((x, h.pop()), dim=1)
             x = block1(x, t)
+            x = self.modulators[len(self.in_out) + ind](x, c_vec) 
      
             x = torch.cat((x, h.pop()), dim=1)
             x = block2(x, t)
-           
+            x = self.modulators[len(self.in_out) + ind](x, c_vec)
             x = attn(x)
 
             x = upsample(x)
 
-        #x = torch.cat((x, r), dim=1)
-        x = torch.cat((x, r_scaled), dim=1)
+        x = torch.cat((x, r), dim=1)
 
         x = self.final_res_block(x, t)
         x = self.final_conv(x)

@@ -40,7 +40,7 @@ image_size = 256
 condition = True
 opt = parsr_args()
 
-results_folder = "/scratch3/ven073/term2/DiffUIR/finetune/diffuir_mixed64_batch"
+results_folder = "/scratch3/ven073/term2/DiffUIR/finetune/diffuir_mixed_orginal"
 
 
 dataset_haze = AlignedDataset_all(opt, image_size, augment_flip=True, equalizeHist=True, crop_patch=True, generation=False, task='haze')
@@ -61,7 +61,7 @@ dataset_val = [dataset_lightval,dataset_hazeval,dataset_rainval, dataset_noiseva
 num_unet = 1
 objective = 'pred_res'
 test_res_or_noise = "res"
-train_num_steps = 300000
+train_num_steps = 600000
 train_batch_size = 25
 sum_scale = 0.01
 delta_end = 1.8e-3
@@ -107,5 +107,5 @@ trainer = Trainer(
 )
 
 # train
-# trainer.load(30)
+#trainer.load(300)
 trainer.train()
